@@ -277,6 +277,7 @@ pii-shield/
 ├── .env.example               # Runtime environment template
 ├── DESIGN.md                  # Playground design specification and NEVER USE rules
 ├── REPORT.md                  # UX laws, measured contrast ratios, verification results & gaps
+├── SECURITY.md                # Supported versions and private vulnerability reporting policy
 ├── docs/
 │   ├── SKILLS.md              # Pinned design/engineering skill SHAs
 │   └── playground-preview.png # Local playground screenshot (synthetic data)
@@ -306,7 +307,7 @@ Contributions are welcome via [GitHub issues](https://github.com/alshadnjr/pii-s
 
 ## Security Reporting
 
-GitHub Private Vulnerability Reporting is not currently enabled on this repository. If you discover a security or privacy boundary bug, please do **not** post real credentials, private data, or working exploit payloads publicly — open a brief GitHub issue asking `@alshadnjr` for a private contact channel or use the contact details on the maintainer's [GitHub profile](https://github.com/alshadnjr).
+If you discover a security or privacy boundary issue in PII Shield, report it privately via the repository's **Security** tab → **"Report a vulnerability"** ([GitHub Security Advisories](https://github.com/alshadnjr/pii-shield/security/advisories/new)). Please do **not** post vulnerability details, exploit payloads, real credentials, or private data in public issues. See [`SECURITY.md`](SECURITY.md) for supported versions and reporting details.
 
 ## License
 

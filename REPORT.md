@@ -36,7 +36,7 @@ Every element passed WCAG 2.1 AA (`>= 4.5:1`) in both Light and Dark modes acros
 
 - **Lint (`npm run lint`):** Pass (0 errors, 0 warnings across `src/`, `scripts/`, `test/`, `e2e/`, `web/src/`).
 - **Typecheck (`npm run typecheck`):** Pass (`tsc -p tsconfig.json && tsc -p web/tsconfig.json`, strict JS/JSDoc checking with zero TS rewrite).
-- **Unit & Integration Tests (`npm test`):** Pass (`3` test files, `29` tests across detectors, masking/isolation, `/v1/chat/completions`, `/api/preview`, streaming byte-limit abort, hardcoded `127.0.0.1`, static path traversal rejection, and non-API fallback).
+- **Unit & Integration Tests (`npm test`):** Pass (`3` test files, `34` tests across detectors, masking/isolation, `/v1/chat/completions`, `/api/preview`, streaming byte-limit abort, hardcoded `127.0.0.1`, and split static-server security & fallback tests).
 - **Build (`npm run build`):** Pass (`node --check` + `vite build`: `web/dist/index.html` `0.40 kB`, CSS `21.90 kB`, JS `250.42 kB` / `76.71 kB` gzipped).
 - **Playwright E2E (`npm run e2e` with local cached Chromium):** Pass (`5/5` specs covering `1440x900` + `390x844` Light/Dark, keyboard navigation, `Escape` focus return, `prefers-reduced-motion`, skeleton/populated/error states, zero external requests, zero `localStorage`/`sessionStorage`, zero horizontal overflow, `>= 44x44px` hit areas, and contrast ratios).
 - **Static Audits:**

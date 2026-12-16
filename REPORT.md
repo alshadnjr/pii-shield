@@ -54,5 +54,5 @@ All 8 skills are installed locally under `.agents/skills/` (gitignored) at exact
 - **Comparison table cells marked `unverified`:**
   - **Microsoft Presidio:** Default built-in street-address coverage across locales was not checked directly in source files (`unverified`).
   - **Protect AI LLM Guard:** Built-in street-address detection coverage and whether current releases provide an OpenAI `/v1/chat/completions` wrapper route outside `llm_guard_api` `/analyze/*` & `/scan/*` were not confirmed from source (`unverified`).
-  - **Google Cloud Sensitive Data Protection:** High-level inspection/transformation unit rates (`~$3/GB` and `~$2/GB`) were observed, while full current pricing-tier schedules were not verified line-by-line (`unverified`).
+  - **Google Cloud Sensitive Data Protection:** Managed inspect/transform billing was confirmed at [official pricing](https://cloud.google.com/sensitive-data-protection/pricing), while full current free-tier and volume pricing-tier schedules were not verified line-by-line (`unverified`).
 - **Functional & audit gaps:** PII Shield detects 5 regex/checksum entity types only (names and street addresses pass through unmasked), rejects `stream: true` and `tools`, misses numbers failing Verhoeff/Luhn checksums or obfuscated formatting, and has not undergone a third-party security audit.

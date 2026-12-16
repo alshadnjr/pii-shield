@@ -2,6 +2,24 @@
 
 Local OpenAI-compatible privacy proxy that detects and masks personal identifiers in chat completion prompts before forwarding requests upstream, then restores the original values in the model's reply.
 
+## Demo (No API Key Needed)
+
+Run `npm run demo` after installing dependencies to see PII Shield mask fake data against an offline mock upstream and restore the reply:
+
+```text
+> pii-shield@0.1.0 demo
+> node scripts/demo.js
+
+1) Original prompt (client -> PII Shield):
+   Verify account for alice.fake@example.com, phone +91 98765 43210, PAN ABCDE1234F, Aadhaar 2345 6789 0124, card 4111-1111-1111-1111.
+
+2) Payload received by mock model (PII Shield -> upstream):
+   Verify account for [EMAIL_1], phone [PHONE_1], PAN [PAN_1], Aadhaar [AADHAAR_1], card [CREDIT_CARD_1].
+
+3) Restored reply (PII Shield -> client):
+   Summary: reach out to alice.fake@example.com at +91 98765 43210 to verify PAN ABCDE1234F, Aadhaar 2345 6789 0124, and card 4111-1111-1111-1111.
+```
+
 ## Problem
 
 When an application sends prompts directly to an external LLM API, sensitive user identifiers embedded in messages (email addresses, phone numbers, Aadhaar numbers, PANs, or credit card numbers) leave your environment and can appear in provider logs or telemetry. PII Shield sits between your app and the model API so only placeholders leave the proxy while your caller still receives a complete response.

@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "demo": "node scripts/demo.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },

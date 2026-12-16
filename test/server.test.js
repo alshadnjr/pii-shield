@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -672,12 +673,30 @@ describe('PII Shield HTTP server', () => {
     }
   });
 
-  it('serves production static files same-origin with no CORS while returning 404 JSON for unknown API routes', async () => {
+  it('serves production static files same-origin with no CORS, blocks path traversal, and falls back only for non-/api GET routes', async () => {
     const tmpStaticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-static-'));
     fs.writeFileSync(path.join(tmpStaticDir, 'index.html'), '<!doctype html><title>PII Shield</title>');
     const app = createApp({ upstreamUrl: upstreamBaseUrl, staticDir: tmpStaticDir });
     const server = http.createServer(app);
     const baseUrl = await listenServer(server);
+    const parsed = new URL(baseUrl);
+
+    /**
+     * Sends raw un-normalized HTTP request paths over TCP so Node fetch does not strip '..' first.
+     * @param {string} rawPath
+     * @returns {Promise<string>}
+     */
+    const sendRawGet = (rawPath) =>
+      new Promise((resolve, reject) => {
+        const socket = net.connect(Number(parsed.port), parsed.hostname, () => {
+          socket.write(`GET ${rawPath} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+        });
+        /** @type {Buffer[]} */
+        const chunks = [];
+        socket.on('data', (c) => chunks.push(typeof c === 'string' ? Buffer.from(c) : c));
+        socket.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        socket.on('error', reject);
+      });
 
     try {
       const homeRes = await fetch(`${baseUrl}/`, {
@@ -687,10 +706,35 @@ describe('PII Shield HTTP server', () => {
       expect(homeRes.headers.get('access-control-allow-origin')).toBeNull();
       expect(await homeRes.text()).toContain('<title>PII Shield</title>');
 
+      // Non-API GET falls back to index.html
+      const spaRes = await fetch(`${baseUrl}/playground-view`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(spaRes.status).toBe(200);
+      expect(spaRes.headers.get('access-control-allow-origin')).toBeNull();
+      expect(await spaRes.text()).toContain('<title>PII Shield</title>');
+
+      // Unknown /api GET returns JSON 404 (never index.html)
       const missingApi = await fetch(`${baseUrl}/api/does-not-exist`);
       expect(missingApi.status).toBe(404);
       const errJson = await missingApi.json();
       expect(errJson.error?.message).toBe('Route not found.');
+
+      // Non-GET unknown route does not fall back to index.html
+      const postUnknown = await fetch(`${baseUrl}/playground-view`, { method: 'POST' });
+      expect(postUnknown.status).toBe(404);
+
+      // Path traversal variants rejected with 403 and zero file contents leaked
+      for (const badPath of [
+        '/../package.json',
+        '/%2e%2e/package.json',
+        '/%2e%2e%2fpackage.json',
+        '/assets/../package.json',
+      ]) {
+        const rawResp = await sendRawGet(badPath);
+        expect(rawResp).toContain('HTTP/1.1 403 Forbidden');
+        expect(rawResp).not.toContain('"pii-shield"');
+      }
     } finally {
       await closeServer(server);
       fs.rmSync(tmpStaticDir, { recursive: true, force: true });

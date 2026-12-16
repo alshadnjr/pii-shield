@@ -467,11 +467,39 @@ export function createApp(options = {}) {
     }
   });
 
+  app.use((req, res, next) => {
+    if (
+      req.originalUrl.includes('..') ||
+      /%2e/i.test(req.originalUrl) ||
+      req.originalUrl.includes('\\')
+    ) {
+      res.status(403).json({
+        error: {
+          message: 'Forbidden path.',
+          type: 'invalid_request_error',
+        },
+      });
+      return;
+    }
+    next();
+  });
+
   const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
   const indexHtmlPath = path.join(staticDir, 'index.html');
   if (fs.existsSync(indexHtmlPath)) {
     app.use(express.static(staticDir));
-    app.get('/', (_req, res) => {
+    app.use((req, res, next) => {
+      if (
+        req.method !== 'GET' ||
+        req.path === '/health' ||
+        req.path === '/api' ||
+        req.path.startsWith('/api/') ||
+        req.path === '/v1' ||
+        req.path.startsWith('/v1/')
+      ) {
+        next();
+        return;
+      }
       res.sendFile(indexHtmlPath);
     });
   }

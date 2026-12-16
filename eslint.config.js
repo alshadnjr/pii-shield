@@ -5,7 +5,14 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['node_modules/**', '.agents/**', 'coverage/**', 'web/dist/**'],
+    ignores: [
+      'node_modules/**',
+      '.agents/**',
+      'coverage/**',
+      'web/dist/**',
+      'test-results/**',
+      'playwright-report/**',
+    ],
   },
   js.configs.recommended,
   {
@@ -15,6 +22,23 @@ export default [
       sourceType: 'module',
       globals: {
         ...globals.node,
+      },
+    },
+    rules: {
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      eqeqeq: ['error', 'always'],
+      'no-var': 'error',
+      'prefer-const': 'error',
+    },
+  },
+  {
+    files: ['e2e/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: {
+        ...globals.node,
+        ...globals.browser,
       },
     },
     rules: {

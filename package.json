@@ -17,7 +17,8 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "build": "node --check src/server.js && node --check src/mask.js && node --check scripts/demo.js && npm --workspace=web run build",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",

@@ -13,6 +13,7 @@
   "include": [
     "src/**/*.js",
     "scripts/**/*.js",
-    "test/**/*.js"
+    "test/**/*.js",
+    "e2e/**/*.js"
   ]
 }

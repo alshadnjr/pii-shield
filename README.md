@@ -197,10 +197,10 @@ Overlap resolution selects the longest match first, with email winning over numb
 
 ## Limitations
 
-- **Five deterministic entity types only; names and addresses are not detected:** Only emails, phone numbers, Aadhaar, PAN, and credit cards are supported. Free-text person names, street addresses, or unstructured context pass through unmasked.
-- **Mistyped or obfuscated values can pass through:** Numbers that fail Verhoeff (Aadhaar) or Luhn (credit cards) checksums, spaced-out text like `a l i c e @ ...`, or non-standard formats will not be masked.
+- **Regex- and checksum-based across five entity types only; no names or addresses:** Detection is deterministic pattern and checksum matching limited to `EMAIL`, `PHONE`, `AADHAAR`, `PAN`, and `CREDIT_CARD`. Free-text person names, street addresses, and unstructured context pass through unmasked.
+- **Possible false positives and false negatives:** Numbers that fail Verhoeff (Aadhaar) or Luhn (credit cards) checksums, obfuscated values (`a l i c e @ ...`), or non-standard formats can pass through unmasked (false negatives), and synthetic or non-PII strings matching a pattern/checksum can be masked (false positives).
 - **Unsupported OpenAI features:** Streaming (`stream: true`), tool/function calling, audio/image content parts, and `response_format` schemas are rejected or dropped rather than forwarded.
-- **Not security-audited:** This is a learning project and has not undergone a formal third-party security audit.
+- **Not a compliance guarantee and not security-audited:** This is a learning project that has not undergone a third-party security audit and does not provide any regulatory or compliance guarantee (such as GDPR, HIPAA, PCI-DSS, or India DPDP).
 
 ## Roadmap
 

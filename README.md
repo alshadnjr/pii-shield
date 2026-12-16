@@ -1,122 +1,97 @@
 # PII Shield
 
-Local OpenAI-compatible privacy proxy that detects and masks personal identifiers in chat completion prompts before forwarding requests upstream, then restores the original values in the model's reply.
+Local OpenAI-compatible privacy proxy that detects and masks personal identifiers in prompts before forwarding requests upstream, then restores the original values in the model's reply.
 
-## Playground Preview
+[![CI](https://github.com/alshadnjr/pii-shield/actions/workflows/ci.yml/badge.svg?branch=feat%2Fplayground)](https://github.com/alshadnjr/pii-shield/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-The local React + Vite playground sends sample or synthetic prompts to `POST /api/preview` on `127.0.0.1` without calling any upstream model, needing an API key, logging bodies, or using external network requests, fonts, CDNs, or `localStorage`.
+![PII Shield local playground showing original text, masked payload, entity counts, and simulated reply](docs/playground-preview.png)
 
-![PII Shield local playground screenshot](docs/playground-preview.png)
+## Why This Exists
 
-## Demo (No API Key Needed)
+When an application sends user prompts directly to third-party LLM APIs, personal identifiers inside message text leave your environment and can be retained in provider logs or telemetry. PII Shield runs locally on `127.0.0.1` in front of your upstream endpoint, replacing supported identifiers with scoped placeholders before any network call leaves your machine. Once the model replies, PII Shield restores those original values in memory so the caller receives a complete response.
 
-Run `npm run demo` after installing dependencies to see PII Shield mask fake data against an offline mock upstream and restore the reply:
+## Features
 
-```text
-> pii-shield@0.1.0 demo
-> node scripts/demo.js
+- **OpenAI-compatible proxy (`POST /v1/chat/completions`):** Drop-in base URL swap for non-streaming chat completion requests with per-request masking and single-pass restoration (`src/server.js`, `src/mask.js`).
+- **Five pattern and checksum detectors:** Detects email addresses, India/international phone numbers, Aadhaar numbers (Verhoeff), Indian PANs, and credit card numbers (Luhn) with email-first, longest-match overlap resolution (`src/detectors/`).
+- **Collision-safe placeholders:** Existing bracketed tokens matching `\[[A-Za-z0-9_-]+\]` in caller text are reserved before generating new `[TYPE_N]` placeholders so values never collide on restore.
+- **Strict request and response allowlists:** Forwards only allowlisted chat completion parameters, drops unlisted metadata (such as `response_format` and `user`), and filters upstream responses to `id`, `object`, `created`, `model`, `choices`, and numeric `usage`.
+- **Fail-closed input handling:** Rejects non-JSON `Content-Type`, malformed JSON, `stream: true`, tool/function calls, image/non-text content parts, and oversized payloads via an incremental streaming byte-limit parser (`MAX_BODY_SIZE`).
+- **Local playground (`web/`):** Self-hosted React + Vite inspector backed by offline `POST /api/preview` with bundled fonts and icons, zero external network requests, zero `localStorage`, and Light/Dark themes.
 
-1) Original prompt (client -> PII Shield):
-   Verify account for alice.fake@example.com, phone +91 98765 43210, PAN ABCDE1234F, Aadhaar 2345 6789 0124, card 4111-1111-1111-1111.
+## How It Works
 
-2) Payload received by mock model (PII Shield -> upstream):
-   Verify account for [EMAIL_1], phone [PHONE_1], PAN [PAN_1], Aadhaar [AADHAAR_1], card [CREDIT_CARD_1].
+```mermaid
+sequenceDiagram
+    participant C as Client App
+    participant P as PII Shield (127.0.0.1:3000)
+    participant U as Upstream Model API
 
-3) Restored reply (PII Shield -> client):
-   Summary: reach out to alice.fake@example.com at +91 98765 43210 to verify PAN ABCDE1234F, Aadhaar 2345 6789 0124, and card 4111-1111-1111-1111.
+    C->>P: POST /v1/chat/completions (raw identifiers)
+    Note over P: 1. Validate headers, streaming size cap, JSON & allowlist
+    Note over P: 2. Detect PII & populate request-scoped Map
+    P->>U: POST ${UPSTREAM_URL}/v1/chat/completions (placeholders only)
+    U-->>P: 200 OK (response with [EMAIL_1], [PAN_1], ...)
+    Note over P: 3. Filter allowlisted response fields
+    Note over P: 4. Single-pass restore from Map, then discard Map
+    P-->>C: 200 OK (restored identifiers)
 ```
 
-## Problem
+Each request gets a fresh in-memory `Map` created inside `maskRequestPayload` and discarded immediately after the response is built. No mapping or prompt text is stored across requests or written to disk. Run `npm run demo` with no API key to watch this round trip execute against an ephemeral local mock upstream using synthetic data.
 
-When an application sends prompts directly to an external LLM API, sensitive user identifiers embedded in messages (email addresses, phone numbers, Aadhaar numbers, PANs, or credit card numbers) leave your environment and can appear in provider logs or telemetry. PII Shield sits between your app and the model API so only placeholders leave the proxy while your caller still receives a complete response.
+## Supported Entity Types
 
-## Request Flow
+Overlapping spans are resolved in `src/detectors/index.js` by prioritizing `EMAIL` ahead of numeric detectors, then longest match length, then `CREDIT_CARD` > `AADHAAR` > `PAN` > `PHONE`.
 
-```
-  Client App                      PII Shield (127.0.0.1:3000)                 Upstream Model API
-      │                                       │                                       │
-      │  POST /v1/chat/completions            │                                       │
-      │  {"messages":[{"content":"..."}]}     │                                       │
-      ├──────────────────────────────────────>│                                       │
-      │                                       ├─ 1. Check Content-Type & stream limit │
-      │                                       ├─ 2. Validate allowlist & types        │
-      │                                       │     (fail closed 400 on stream/tools) │
-      │                                       ├─ 3. Detect & mask PII in memory Map   │
-      │                                       │     (email, phone, Aadhaar, PAN, card)│
-      │                                       │                                       │
-      │                                       │  POST ${UPSTREAM_URL}/v1/chat/completions
-      │                                       │  Headers: Authorization, Content-Type │
-      │                                       │  Body: placeholders only              │
-      │                                       ├──────────────────────────────────────>│
-      │                                       │                                       │
-      │                                       │  200 OK with [EMAIL_1], [PAN_1], etc. │
-      │                                       │<──────────────────────────────────────┤
-      │                                       │                                       │
-      │                                       ├─ 4. Filter to allowlisted response    │
-      │                                       │     fields only                       │
-      │                                       ├─ 5. Single-pass restore from request  │
-      │  200 OK with restored values          │     Map (discard map right after)     │
-      │<──────────────────────────────────────┤                                       │
-```
+| Type | Example Placeholder | Detection Method | Notes |
+| --- | --- | --- | --- |
+| `EMAIL` | `[EMAIL_1]` | Regex (`src/detectors/email.js`) | Matches standard email formats including numeric local parts (e.g. `9876543210@example.com` masks as one email). |
+| `PHONE` | `[PHONE_1]` | Multi-pattern regex + digit bounds (`src/detectors/phone.js`) | Matches Indian (`+91`, leading `0`, 10-digit `6–9` mobiles with spaces/hyphens), international `+` (7–15 digits), and formatted 10-digit North American numbers while avoiding ISO dates. |
+| `AADHAAR` | `[AADHAAR_1]` | Regex + **Verhoeff checksum** (`src/detectors/aadhaar.js`) | Matches 12-digit numbers starting with `2–9` (plain, spaced, or hyphenated) that pass Verhoeff validation. |
+| `PAN` | `[PAN_1]` | Regex (`src/detectors/pan.js`) | Matches Indian Permanent Account Numbers formatted as `[A-Z]{5}[0-9]{4}[A-Z]`. |
+| `CREDIT_CARD` | `[CREDIT_CARD_1]` | Regex + **Luhn checksum** (`src/detectors/creditCard.js`) | Matches 13–19 digit sequences (plain, spaced, or hyphenated, excluding all-zeros, double hyphens, or double spaces) that pass Luhn mod-10 validation. |
 
 ## Quick Start
 
-Requires Node.js `20.19+`, `22.13+`, or `24+` (matching `engines.node` for ESLint 10 and Vite 8; CI pins Node `22.24.0`).
+### Prerequisites
+
+Node.js `^20.19.0 || ^22.13.0 || >=24.0.0` (matching `engines.node` in `package.json`; CI runs Node `22.24.0`).
+
+### Install and Configure
 
 ```bash
 git clone https://github.com/alshadnjr/pii-shield.git
 cd pii-shield
 npm install
 cp .env.example .env
-npm start
 ```
 
-Check that the proxy is listening on localhost:
+Configuration variables in [`.env.example`](.env.example) (no API keys are stored on the server; callers supply their own `Authorization` header):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `3000` | Port to listen on (bind host is always hardcoded to `127.0.0.1`) |
+| `UPSTREAM_URL` | `https://api.openai.com` | Base `http:` or `https:` URL of the OpenAI-compatible upstream API |
+| `MAX_BODY_SIZE` | `1mb` | Maximum JSON request body size (positive bytes or `b`/`kb`/`mb` string) |
+| `UPSTREAM_TIMEOUT_MS` | `30000` | Upstream request timeout in milliseconds |
+
+### Run and Test with `curl` (Fake Data Only)
+
+Try the offline mock demo first (no `.env` edit or API key needed):
 
 ```bash
+npm run demo
+```
+
+Or start the proxy locally:
+
+```bash
+npm start
 curl -s http://127.0.0.1:3000/health
 ```
 
-### Running the Local Playground (`127.0.0.1` Only)
-
-Same-origin production mode (recommended):
-
-```bash
-npm run build
-npm start
-```
-
-Then open `http://127.0.0.1:3000`. The Express server serves `web/dist` same-origin with no CORS headers and handles `POST /api/preview` offline on `127.0.0.1`.
-
-Vite development mode (two terminals):
-
-```bash
-# Terminal 1: API & static server on 127.0.0.1:3000
-npm start
-
-# Terminal 2: Vite dev server on 127.0.0.1:5173 (proxies /api strictly to 127.0.0.1:3000)
-npm --workspace=web run dev
-```
-
-### Running Tests, Checks & Playwright E2E
-
-```bash
-npm run lint
-npm run typecheck
-npm test
-npm run build
-```
-
-Playwright end-to-end checks require installing Chromium once (not run in CI):
-
-```bash
-npx playwright install chromium
-npm run e2e
-```
-
-## Example Request (Fake Data Only)
-
-With PII Shield running on `http://127.0.0.1:3000`, send a standard Chat Completions request (replace `fake-api-key` with your upstream API key when talking to a real provider):
+Send a Chat Completions request (forwarding your provider `Authorization` header when calling a real `UPSTREAM_URL`):
 
 ```bash
 curl -s http://127.0.0.1:3000/v1/chat/completions \
@@ -127,13 +102,13 @@ curl -s http://127.0.0.1:3000/v1/chat/completions \
     "messages": [
       {
         "role": "user",
-        "content": "Draft a follow-up for alice@example.com on +91 98765 43210 regarding PAN ABCDE1234F."
+        "content": "Follow up with alice.fake@example.com on +91 98765 43210 regarding PAN ABCDE1234F."
       }
     ]
   }'
 ```
 
-The upstream server receives only:
+The upstream model only sees:
 
 ```json
 {
@@ -141,51 +116,130 @@ The upstream server receives only:
   "messages": [
     {
       "role": "user",
-      "content": "Draft a follow-up for [EMAIL_1] on [PHONE_1] regarding PAN [PAN_1]."
+      "content": "Follow up with [EMAIL_1] on [PHONE_1] regarding PAN [PAN_1]."
     }
   ]
 }
 ```
 
-When the model replies with those placeholders (`[EMAIL_1]`, `[PHONE_1]`, `[PAN_1]`), PII Shield restores `alice@example.com`, `+91 98765 43210`, and `ABCDE1234F` in `choices[].message.content` before returning the JSON response to your client.
+## Playground
 
-## Configuration
+The local React + Vite playground runs entirely on `127.0.0.1` using bundled `@fontsource/ibm-plex-sans`, `@fontsource/ibm-plex-mono`, and `@phosphor-icons/react` assets (zero external requests, zero `localStorage`, zero analytics).
 
-See [`.env.example`](.env.example). The bind host is hardcoded strictly to `127.0.0.1` and cannot be overridden via environment variables.
+Same-origin production mode (recommended):
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `PORT` | `3000` | Port the proxy listens on (always bound to `127.0.0.1`) |
-| `UPSTREAM_URL` | `https://api.openai.com` | Base URL for the OpenAI-compatible upstream API |
-| `MAX_BODY_SIZE` | `1mb` | Maximum accepted JSON request body size |
-| `UPSTREAM_TIMEOUT_MS` | `30000` | Timeout in milliseconds for upstream requests |
+```bash
+npm run build
+npm start
+```
 
-## Detectors
+Open `http://127.0.0.1:3000` in your browser. For hot-reload development, run `npm start` in one terminal (`127.0.0.1:3000`) and `npm --workspace=web run dev` in a second terminal (`http://127.0.0.1:5173`, proxying `/api` only to `127.0.0.1:3000`).
 
-Each detector lives in `src/detectors/`:
+The interface includes **Load sample data** (synthetic PII only), a 6-cell counts strip (`TOTAL`, `EMAIL`, `PHONE`, `AADHAAR`, `PAN`, `CREDIT_CARD`), Light/Dark mode, a **Privacy notice** modal, and three inspection panes:
 
-- **Email** (`email.js`): RFC-style email addresses. Takes priority ahead of numeric detectors during overlap resolution so `9876543210@example.com` masks as a single `[EMAIL_1]`.
-- **Phone** (`phone.js`): India (`+91`, leading `0`, 10-digit mobile formats with spaces/hyphens) and international numbers (`+` country codes and parenthesized area codes), excluding ISO dates and short numbers.
-- **Aadhaar** (`aadhaar.js`): 12-digit numbers (plain, spaced, or hyphenated, first digit `2` through `9`) validated with the Verhoeff checksum.
-- **PAN** (`pan.js`): Indian Permanent Account Number (`[A-Z]{5}[0-9]{4}[A-Z]`).
-- **Credit Card** (`creditCard.js`): 13 to 19 digit card numbers (plain, spaced, or hyphenated) validated with the Luhn checksum.
+- **Original:** The raw caller prompt text before masking.
+- **What the model receives:** Inline highlighted placeholders plus an expandable view of the exact allowlisted JSON payload sent to `POST /v1/chat/completions`.
+- **Simulated reply:** Side-by-side **Masked upstream reply** (placeholders returned before restoration) and **Restored reply to caller** (values swapped back via that request's `Map`).
 
-Overlap resolution selects the longest match first, with email winning over number detectors at identical spans.
+## API Reference
 
-## Security Design
+### `GET /health`
 
-- **Per-request in-memory mapping only:** Each request gets its own fresh `Map` inside `maskRequestPayload`. There is no global map, database, or file persistence of masked values.
-- **Collision-safe placeholders:** Before masking, existing tokens matching `\[[A-Za-z0-9_-]+\]` in the prompt are reserved so generated placeholders never collide with user text.
-- **Single-pass restoration:** `restoreText` replaces placeholders in one regex pass so restored values are never re-processed, and unknown placeholders stay unchanged.
-- **Strict request allowlist and fail-closed validation:** Only `model`, `messages` (`system`, `developer`, `user`, `assistant`, optional string `name`, string content or `text` parts), `stop`, `temperature`, `top_p`, `n`, `max_tokens`, `max_completion_tokens`, `presence_penalty`, `frequency_penalty`, `seed`, and `stream: false` are forwarded. Unlisted fields (such as `response_format`, `user`, or custom metadata) are dropped. Non-JSON content types, bad JSON, streaming (`stream: true`), tool/function calls, image parts, and masking errors fail closed with zero upstream calls.
-- **Streaming body size enforcement & static path hardening:** Requests exceeding `MAX_BODY_SIZE` are aborted incrementally while streaming (`413`) without buffering the rest of the payload. Static file serving rejects single- or multi-encoded `..` traversals, dot-prefixed paths (`/.env`, `/.git/config`), escaping symlinks (`403`), null bytes or malformed encodings (`400`), URIs over `2048` characters (`414`), and adds zero CORS headers (`Access-Control-*`).
-- **Isolated upstream requests:** Upstream URL is constructed solely from `UPSTREAM_URL` (never from request headers, query params, or paths), HTTP redirects are not followed (`redirect: 'manual'`), and upstream headers are built from scratch with `Content-Type` and `Authorization` only. `POST /api/preview` makes zero upstream calls and requires no API key.
-- **Allowlisted responses and silent error handling:** Upstream responses are filtered to `id`, `object`, `created`, `model`, `choices`, and numeric `usage` fields; placeholders are restored in `choices[].message.content` (and `refusal` if present) and unlisted fields are dropped. Error responses never log or echo raw request bodies, upstream error bodies, or `Authorization` headers.
-- **Hardcoded localhost binding:** Always binds strictly to `127.0.0.1` (`HOST` environment overrides are ignored).
+Returns `200 OK`:
+
+```json
+{
+  "status": "ok",
+  "service": "pii-shield"
+}
+```
+
+### `POST /api/preview`
+
+Offline inspection endpoint for the playground. Never calls `UPSTREAM_URL`, requires no `Authorization` header, omits CORS headers, and logs nothing.
+
+Request (`Content-Type: application/json`):
+
+```json
+{
+  "prompt": "Contact alice.fake@example.com about PAN ABCDE1234F."
+}
+```
+
+Response (`200 OK`):
+
+```json
+{
+  "original": "Contact alice.fake@example.com about PAN ABCDE1234F.",
+  "maskedPrompt": "Contact [EMAIL_1] about PAN [PAN_1].",
+  "upstreamPayload": {
+    "model": "gpt-4o-mini",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Contact [EMAIL_1] about PAN [PAN_1]."
+      }
+    ]
+  },
+  "simulatedReply": {
+    "masked": "Processed request locally with placeholders: [EMAIL_1], [PAN_1].",
+    "restored": "Processed request locally with placeholders: alice.fake@example.com, ABCDE1234F."
+  },
+  "countsByType": {
+    "EMAIL": 1,
+    "PHONE": 0,
+    "AADHAAR": 0,
+    "PAN": 1,
+    "CREDIT_CARD": 0
+  },
+  "totalMasked": 2
+}
+```
+
+### `POST /v1/chat/completions`
+
+Allowlisted request fields (`src/mask.js`): `model` (required non-empty string), `messages` (non-empty array with role `system`, `developer`, `user`, or `assistant`, optional string `name`, and string or `text` parts content), plus optional validated `stop`, `temperature`, `top_p`, `n`, `max_tokens`, `max_completion_tokens`, `presence_penalty`, `frequency_penalty`, `seed`, and `stream: false`. Other fields are dropped; `stream: true` and tool/function calling are rejected with `400`.
+
+Allowlisted response fields (`src/server.js`): `id`, `object`, `created`, `model`, `choices` (`index`, `message.role`, restored `message.content`, restored `message.refusal` if present, `finish_reason`), and numeric `usage` counters.
+
+### HTTP Status Codes
+
+Errors return JSON in the form `{"error":{"message":"...","type":"invalid_request_error"|"proxy_error"}}` without raw request text or upstream bodies:
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Request succeeded (health, preview, chat completions, or static/SPA asset) |
+| `400` | Wrong `Content-Type`, malformed JSON, schema/type validation failure, `stream: true`, tool call, non-text part, null byte (`%00`), or malformed URI encoding |
+| `403` | Static path traversal (`..`, `%2e`, `%252e%252e`), dotfile/dot-directory (`/.env`, `/.git/config`), escaping symlink, or upstream `403` |
+| `401` / `429` | Upstream authentication (`401`) or rate-limit (`429`) status relayed cleanly without raw upstream body |
+| `404` | Unknown API/static route (non-`/api` GET requests do not hijack `/api/*` or `/v1/*`) |
+| `413` | Request payload exceeds `MAX_BODY_SIZE` (aborted incrementally while streaming) |
+| `414` | Request URI exceeds `2048` characters |
+| `500` | Unexpected internal proxy error |
+| `502` | Upstream redirect (`3xx`), network error, invalid upstream JSON, unexpected response structure, or other non-OK upstream status |
+| `504` | Upstream request exceeded `UPSTREAM_TIMEOUT_MS` |
+
+## Security and Privacy Model
+
+Code and automated tests in `test/server.test.js` verify the following isolation properties (without making blanket guarantees):
+
+- **Loopback-only binding:** `startServer` hardcodes `127.0.0.1` (`DEFAULT_HOST`) and ignores `HOST` environment overrides.
+- **No CORS headers:** Neither API endpoints nor static file responses emit `Access-Control-*` headers; `OPTIONS` preflights receive no CORS grants.
+- **No body or secret logging:** Raw request bodies, caller PII, `Authorization` headers, and upstream error text are excluded from console output and JSON error responses.
+- **Streaming body size enforcement:** `createStreamingJsonParser` checks incoming chunk byte totals against `MAX_BODY_SIZE` incrementally and destroys the stream on overflow without buffering the full payload.
+- **Hardened static serving:** `express.static(..., { dotfiles: 'deny' })` is paired with pre-routing URL inspection (`414`, `400`, `403`), bounded multi-pass decode checks, dot-segment blocking, and `fs.realpathSync` containment to block symlinks escaping `web/dist`.
+- **Isolated upstream transport:** Target URL is built solely from `UPSTREAM_URL` (`http:`/`https:` only), headers are rebuilt from scratch with only `Content-Type` and `Authorization`, and `redirect: 'manual'` rejects upstream `3xx` redirects. `/api/preview` makes zero upstream calls.
+
+## Limitations
+
+- **Regex- and checksum-based across five entity types only; no names or addresses:** Detection is deterministic pattern and checksum matching limited to `EMAIL`, `PHONE`, `AADHAAR`, `PAN`, and `CREDIT_CARD`. Free-text person names, street addresses, and unstructured context pass through unmasked.
+- **Possible false positives and false negatives:** Numbers that fail Verhoeff (Aadhaar) or Luhn (credit cards) checksums, obfuscated values (`a l i c e @ ...`), or non-standard formats can pass through unmasked (false negatives), and synthetic or non-PII strings matching a pattern/checksum can be masked (false positives).
+- **Unsupported OpenAI features:** Streaming (`stream: true`), tool/function calling, audio/image content parts, and `response_format` schemas are rejected or dropped rather than forwarded.
+- **Not a compliance guarantee and not security-audited:** This is a learning project that has not undergone a third-party security audit and does not provide any regulatory or compliance guarantee (such as GDPR, HIPAA, PCI-DSS, or India DPDP).
 
 ## Comparison With Existing PII Masking Tools
 
-*Last checked: 2026-12-16 against official repositories and vendor documentation. Claims not directly confirmed from primary sources in this session are marked `unverified` (see [`REPORT.md`](REPORT.md)).*
+*Last checked: 2026-12-16 against official repositories and vendor documentation. Claims not directly confirmed from primary sources in that review are marked `unverified` (see [`REPORT.md`](REPORT.md)).*
 
 | Tool | Runtime & License | Detection Method | Names & Addresses | Reversible Restoration | Built-in OpenAI `/v1/chat/completions` Proxy | Hosting / Cost |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -197,20 +251,67 @@ Overlap resolution selects the longest match first, with email winning over numb
 
 Verified official sources (`2026-12-16`): Microsoft Presidio ([repo](https://github.com/microsoft/presidio), [docs](https://microsoft.github.io/presidio/)), Protect AI LLM Guard ([repo](https://github.com/protectai/llm-guard), [`llm_guard_api`](https://github.com/protectai/llm-guard/tree/main/llm_guard_api)), Google Cloud Sensitive Data Protection ([product](https://cloud.google.com/sensitive-data-protection), [pricing](https://cloud.google.com/sensitive-data-protection/pricing)), scrubadub ([repo](https://github.com/LeapBeyond/scrubadub), [docs](https://scrubadub.readthedocs.io/)).
 
-## Limitations
+## Development
 
-- **Regex- and checksum-based across five entity types only; no names or addresses:** Detection is deterministic pattern and checksum matching limited to `EMAIL`, `PHONE`, `AADHAAR`, `PAN`, and `CREDIT_CARD`. Free-text person names, street addresses, and unstructured context pass through unmasked.
-- **Possible false positives and false negatives:** Numbers that fail Verhoeff (Aadhaar) or Luhn (credit cards) checksums, obfuscated values (`a l i c e @ ...`), or non-standard formats can pass through unmasked (false negatives), and synthetic or non-PII strings matching a pattern/checksum can be masked (false positives).
-- **Unsupported OpenAI features:** Streaming (`stream: true`), tool/function calling, audio/image content parts, and `response_format` schemas are rejected or dropped rather than forwarded.
-- **Not a compliance guarantee and not security-audited:** This is a learning project that has not undergone a third-party security audit and does not provide any regulatory or compliance guarantee (such as GDPR, HIPAA, PCI-DSS, or India DPDP).
+### Verification Commands
+
+```bash
+npm run lint       # ESLint across root, scripts, tests, e2e, and web/src
+npm run typecheck  # Strict JSDoc/JS checking via tsc --checkJs (root + web)
+npm test           # Vitest suite (29 tests across detectors, masking, and HTTP server)
+npm run build      # Node syntax check + Vite production bundle in web/dist
+```
+
+End-to-end browser verification runs locally against a real `127.0.0.1` server (excluded from GitHub Actions CI; see [`REPORT.md`](REPORT.md)):
+
+```bash
+npx playwright install chromium   # one-time browser install
+npm run e2e
+```
+
+### Project Structure
+
+```text
+pii-shield/
+├── .github/workflows/ci.yml   # GitHub Actions CI workflow (lint, typecheck, test, build)
+├── .env.example               # Runtime environment template
+├── DESIGN.md                  # Playground design specification and NEVER USE rules
+├── REPORT.md                  # UX laws, measured contrast ratios, verification results & gaps
+├── docs/
+│   ├── SKILLS.md              # Pinned design/engineering skill SHAs
+│   └── playground-preview.png # Local playground screenshot (synthetic data)
+├── e2e/playground.spec.js     # Playwright E2E suite (desktop/mobile, Light/Dark, contrast, a11y)
+├── scripts/demo.js            # Offline mock upstream CLI demo (npm run demo)
+├── src/
+│   ├── detectors/             # email, phone, aadhaar (Verhoeff), pan, creditCard (Luhn) + index
+│   ├── mask.js                # Request validation, per-request masking Map, single-pass restore
+│   └── server.js              # Hardcoded 127.0.0.1 Express proxy, /api/preview, static server
+├── test/                      # Vitest unit & integration suites (fake/synthetic data only)
+└── web/                       # React + Vite local playground (self-hosted fonts and icons)
+```
 
 ## Roadmap
 
 - Optional local NER sidecar/plugin for detecting person names and street addresses without external API calls.
-- Bounded lookbehind stream buffer to support SSE `stream: true` responses safely.
+- Bounded lookbehind stream buffer to support SSE `stream: true` responses without splitting placeholders.
 - User-configurable custom regex patterns loaded from a local JSON policy file (no PII logging).
-- Automated CI browser verification once self-hosted or cached browser runner setup is standardized.
+- Automated CI browser verification once a cached/pinned browser runner setup is standardized.
+
+## Contributing
+
+Contributions are welcome via [GitHub issues](https://github.com/alshadnjr/pii-shield/issues) and pull requests:
+
+- Use **only fake/synthetic test data** (e.g. `@example.com` emails, documented test card numbers, synthetic PAN/Aadhaar fixtures) in tests, samples, screenshots, and PR descriptions.
+- Keep `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` passing cleanly before opening or updating a pull request.
+
+## Security Reporting
+
+GitHub Private Vulnerability Reporting is not currently enabled on this repository. If you discover a security or privacy boundary bug, please do **not** post real credentials, private data, or working exploit payloads publicly — open a brief GitHub issue asking `@alshadnjr` for a private contact channel or use the contact details on the maintainer's [GitHub profile](https://github.com/alshadnjr).
 
 ## License
 
 [MIT](LICENSE) © 2026 Alshadh
+
+## Acknowledgments
+
+Built with design and engineering review guidance from the eight project-local skills pinned in [`docs/SKILLS.md`](docs/SKILLS.md) (`frontend-design`, `ui-ux-pro-max`, `impeccable`, `design-taste-frontend`, `web-design-guidelines`, `hallmark`, `ponytail`, and `unslop`).

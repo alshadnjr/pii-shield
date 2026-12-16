@@ -1,3 +1,7 @@
+/**
+ * @typedef {import('./email.js').PiiMatch} PiiMatch
+ */
+
 const PHONE_PATTERNS = [
   // International (+CC ...) with 7-15 digits and optional spaces, hyphens, dots, or parentheses
   /(?<![\dA-Za-z_@])(\+\d{1,3}(?:[ .-]*\(?\d{1,5}\)?){1,5}[ .-]*\d{2,12})(?![\dA-Za-z_@])/g,
@@ -9,6 +13,10 @@ const PHONE_PATTERNS = [
   /(?<![\dA-Za-z_@.-])(\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|\d{3}[ .]\d{3}[ .]\d{4}|\d{3}-\d{3}-\d{4})(?![\dA-Za-z_@]|(?:[.-]\d))/g,
 ];
 
+/**
+ * @param {string} raw
+ * @returns {boolean}
+ */
 function isValidPhoneCandidate(raw) {
   const digits = raw.replace(/\D/g, '');
   if (raw.startsWith('+')) {
@@ -25,9 +33,12 @@ function isValidPhoneCandidate(raw) {
 
 /**
  * Detects India and international phone numbers while avoiding dates and short numeric IDs.
+ * @param {string} text
+ * @returns {PiiMatch[]}
  */
 export function detectPhones(text) {
   if (typeof text !== 'string' || !text) return [];
+  /** @type {PiiMatch[]} */
   const candidates = [];
 
   for (const regex of PHONE_PATTERNS) {
@@ -46,6 +57,7 @@ export function detectPhones(text) {
   }
 
   candidates.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start);
+  /** @type {PiiMatch[]} */
   const matches = [];
   for (const cand of candidates) {
     const overlaps = matches.some((existing) => cand.start < existing.end && cand.end > existing.start);

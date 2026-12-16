@@ -1,7 +1,11 @@
 node_modules/
+.agents/
 .env
 .env.*
 !.env.example
 .DS_Store
 coverage/
 *.log
+web/dist/
+test-results/
+playwright-report/

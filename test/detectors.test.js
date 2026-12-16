@@ -33,6 +33,10 @@ const P_TABLE = [
 ];
 const INV = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9];
 
+/**
+ * @param {string} first11
+ * @returns {string}
+ */
 function makeVerhoeffAadhaar(first11) {
   let c = 0;
   for (let i = 0; i < first11.length; i += 1) {

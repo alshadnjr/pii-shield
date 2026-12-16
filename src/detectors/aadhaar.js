@@ -1,3 +1,7 @@
+/**
+ * @typedef {import('./email.js').PiiMatch} PiiMatch
+ */
+
 // Verhoeff dihedral multiplication table d(j, k)
 const D_TABLE = [
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
@@ -26,6 +30,8 @@ const P_TABLE = [
 
 /**
  * Validates a 12-digit string using the Verhoeff checksum algorithm.
+ * @param {string} digits
+ * @returns {boolean}
  */
 export function isValidVerhoeff(digits) {
   if (!/^\d{12}$/.test(digits)) return false;
@@ -41,9 +47,12 @@ const AADHAAR_REGEX = /(?<![\dA-Za-z_.-])([2-9]\d{3}[ -]?\d{4}[ -]?\d{4})(?![\dA
 
 /**
  * Detects 12-digit Aadhaar numbers (plain, spaced, or hyphenated) passing Verhoeff check.
+ * @param {string} text
+ * @returns {PiiMatch[]}
  */
 export function detectAadhaars(text) {
   if (typeof text !== 'string' || !text) return [];
+  /** @type {PiiMatch[]} */
   const matches = [];
   AADHAAR_REGEX.lastIndex = 0;
 

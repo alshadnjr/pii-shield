@@ -1,0 +1,15 @@
+import { defineConfig } from '@playwright/test';
+
+const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+
+export default defineConfig({
+  testDir: './e2e',
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: [['list']],
+  use: {
+    headless: true,
+    launchOptions: chromiumExecutable ? { executablePath: chromiumExecutable } : {},
+  },
+});

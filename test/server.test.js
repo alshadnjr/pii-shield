@@ -1,7 +1,24 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidVerhoeff } from '../src/detectors/aadhaar.js';
-import { buildUpstreamChatCompletionsUrl, createApp } from '../src/server.js';
+import {
+  DEFAULT_HOST,
+  buildUpstreamChatCompletionsUrl,
+  createApp,
+  startServer,
+} from '../src/server.js';
+
+/**
+ * @typedef {object} RecordedUpstreamRequest
+ * @property {string | undefined} method
+ * @property {string | undefined} url
+ * @property {http.IncomingHttpHeaders} headers
+ * @property {string} bodyText
+ */
 
 function makeFakeAadhaar(prefix11 = '23456789012') {
   for (let d = 0; d <= 9; d += 1) {
@@ -13,15 +30,26 @@ function makeFakeAadhaar(prefix11 = '23456789012') {
   throw new Error('Failed to generate fake Verhoeff Aadhaar');
 }
 
+/**
+ * @param {http.Server} server
+ * @returns {Promise<string>}
+ */
 function listenServer(server) {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        throw new Error('Expected TCP address from mock server');
+      }
       resolve(`http://127.0.0.1:${addr.port}`);
     });
   });
 }
 
+/**
+ * @param {http.Server} server
+ * @returns {Promise<void>}
+ */
 function closeServer(server) {
   return new Promise((resolve) => {
     server.close(() => resolve());
@@ -29,16 +57,25 @@ function closeServer(server) {
 }
 
 describe('PII Shield HTTP server', () => {
+  /** @type {http.Server} */
   let upstreamServer;
+  /** @type {string} */
   let upstreamBaseUrl;
+  /** @type {RecordedUpstreamRequest[]} */
   let upstreamRequests;
+  /** @type {(req: http.IncomingMessage, bodyText: string, res: http.ServerResponse) => void} */
   let upstreamHandler;
 
+  /** @type {http.Server} */
   let redirectTargetServer;
+  /** @type {string} */
   let redirectTargetUrl;
+  /** @type {number} */
   let redirectTargetHits;
 
+  /** @type {{ log: any, warn: any, error: any }} */
   let consoleSpy;
+  /** @type {string[]} */
   let capturedConsole;
 
   beforeAll(async () => {
@@ -57,6 +94,7 @@ describe('PII Shield HTTP server', () => {
     };
 
     upstreamServer = http.createServer((req, res) => {
+      /** @type {Buffer[]} */
       const chunks = [];
       req.on('data', (chunk) => chunks.push(chunk));
       req.on('end', () => {
@@ -82,6 +120,7 @@ describe('PII Shield HTTP server', () => {
     upstreamRequests = [];
     redirectTargetHits = 0;
     capturedConsole = [];
+    /** @param {...unknown} args */
     const recordLog = (...args) => {
       capturedConsole.push(args.map(String).join(' '));
     };
@@ -132,9 +171,11 @@ describe('PII Shield HTTP server', () => {
     const fakeCard = '4111-1111-1111-1111';
     const fakeApiKey = 'Bearer fake-test-api-key-999';
 
-    let capturedFetchHeaders = null;
+    /** @type {Record<string, string>} */
+    let capturedFetchHeaders = {};
+    /** @type {typeof globalThis.fetch} */
     const wrappedFetch = (url, init) => {
-      capturedFetchHeaders = init.headers;
+      capturedFetchHeaders = /** @type {Record<string, string>} */ (init?.headers ?? {});
       return globalThis.fetch(url, init);
     };
 
@@ -428,6 +469,305 @@ describe('PII Shield HTTP server', () => {
       }
     } finally {
       await closeServer(server);
+    }
+  });
+
+  it('hardcodes host to 127.0.0.1 with no HOST env override to 0.0.0.0', async () => {
+    expect(DEFAULT_HOST).toBe('127.0.0.1');
+    const prevHost = process.env.HOST;
+    process.env.HOST = '0.0.0.0';
+    const server = startServer({ port: 0, upstreamUrl: upstreamBaseUrl });
+    await new Promise((resolve) => server.once('listening', resolve));
+    try {
+      const addr = server.address();
+      expect(addr && typeof addr === 'object' ? addr.address : null).toBe('127.0.0.1');
+    } finally {
+      if (prevHost === undefined) {
+        delete process.env.HOST;
+      } else {
+        process.env.HOST = prevHost;
+      }
+      await closeServer(server);
+    }
+  });
+
+  it('aborts chunked streaming requests once MAX_BODY_SIZE is exceeded without buffering full body', async () => {
+    const app = createApp({ upstreamUrl: upstreamBaseUrl, maxBodySize: 120 });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      /** @type {{ status: number | undefined, body: string }} */
+      const result = await new Promise((resolve) => {
+        const parsed = new URL(`${baseUrl}/api/preview`);
+        const req = http.request(
+          {
+            hostname: parsed.hostname,
+            port: parsed.port,
+            path: parsed.pathname,
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Transfer-Encoding': 'chunked',
+            },
+          },
+          (res) => {
+            /** @type {Buffer[]} */
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              req.destroy();
+              resolve({
+                status: res.statusCode,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          }
+        );
+
+        req.on('error', () => {
+          // Socket reset after 413 response while stream is still open is expected
+        });
+
+        // Write prefix + chunk exceeding 120 bytes, then intentionally keep stream open (never calling req.end())
+        req.write('{"prompt":"alice@example.com ');
+        req.write('x'.repeat(250));
+      });
+
+      expect(result.status).toBe(413);
+      expect(result.body).not.toContain('alice@example.com');
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it('POST /api/preview masks offline with zero upstream calls, no CORS, no API key, and no logs', async () => {
+    const fakeEmail = 'preview.alice@example.com';
+    const fakePhone = '+91 98765 43210';
+    const fakeAadhaar = makeFakeAadhaar();
+    const fakePan = 'ABCDE1234F';
+    const fakeCard = '4111-1111-1111-1111';
+
+    let fetchCallCount = 0;
+    /** @type {typeof globalThis.fetch} */
+    const failIfUpstreamCalled = async () => {
+      fetchCallCount += 1;
+      throw new Error('Upstream must never be called by /api/preview');
+    };
+
+    const app = createApp({
+      upstreamUrl: upstreamBaseUrl,
+      maxBodySize: 300,
+      fetchImpl: failIfUpstreamCalled,
+    });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      const prompt = `Contact ${fakeEmail}, ${fakePhone}, PAN ${fakePan}, Aadhaar ${fakeAadhaar}, card ${fakeCard}.`;
+
+      // Preflight OPTIONS must not grant CORS
+      const preflight = await fetch(`${baseUrl}/api/preview`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://evil.example',
+          'Access-Control-Request-Method': 'POST',
+        },
+      });
+      expect(preflight.headers.get('access-control-allow-origin')).toBeNull();
+      expect(preflight.headers.get('access-control-allow-methods')).toBeNull();
+
+      // Valid request requires no Authorization header and sets no CORS headers
+      const res = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example',
+        },
+        body: JSON.stringify({ prompt }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('access-control-allow-origin')).toBeNull();
+
+      const data = await res.json();
+      expect(data.original).toBe(prompt);
+      expect(data.maskedPrompt).toBe(
+        'Contact [EMAIL_1], [PHONE_1], PAN [PAN_1], Aadhaar [AADHAAR_1], card [CREDIT_CARD_1].'
+      );
+      const upstreamPayloadJson = JSON.stringify(data.upstreamPayload);
+      for (const secret of [fakeEmail, fakePhone, fakeAadhaar, fakePan, fakeCard]) {
+        expect(data.maskedPrompt).not.toContain(secret);
+        expect(upstreamPayloadJson).not.toContain(secret);
+      }
+      expect(data.upstreamPayload).toEqual({
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'user', content: data.maskedPrompt }],
+      });
+      expect(data.countsByType).toEqual({
+        EMAIL: 1,
+        PHONE: 1,
+        AADHAAR: 1,
+        PAN: 1,
+        CREDIT_CARD: 1,
+      });
+      expect(data.totalMasked).toBe(5);
+      expect(data.simulatedReply.masked).toContain('[EMAIL_1]');
+      expect(data.simulatedReply.masked).not.toContain(fakeEmail);
+      expect(data.simulatedReply.restored).toContain(fakeEmail);
+      expect(data.simulatedReply.restored).toContain(fakeCard);
+
+      // A second request uses its own isolated placeholder map with no shared state
+      const secondEmail = 'second.bob@example.com';
+      const secondRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: `Email ${secondEmail}` }),
+      });
+      expect(secondRes.status).toBe(200);
+      const secondData = await secondRes.json();
+      expect(secondData.maskedPrompt).toBe('Email [EMAIL_1]');
+      expect(secondData.simulatedReply.restored).toContain(secondEmail);
+      expect(secondData.simulatedReply.restored).not.toContain(fakeEmail);
+
+      // Invalid prompt, bad JSON, wrong Content-Type, and oversized payload fail closed
+      const emptyRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: '   ' }),
+      });
+      expect(emptyRes.status).toBe(400);
+
+      const wrongTypeRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: prompt,
+      });
+      expect(wrongTypeRes.status).toBe(400);
+
+      const badJsonRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: `{"prompt":"${fakeEmail}`,
+      });
+      expect(badJsonRes.status).toBe(400);
+      expect(await badJsonRes.text()).not.toContain(fakeEmail);
+
+      const oversizedRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: `${fakeEmail} `.repeat(30) }),
+      });
+      expect(oversizedRes.status).toBe(413);
+      expect(await oversizedRes.text()).not.toContain(fakeEmail);
+
+      expect(fetchCallCount).toBe(0);
+      expect(upstreamRequests).toHaveLength(0);
+      for (const line of capturedConsole) {
+        for (const secret of [fakeEmail, fakePhone, fakeAadhaar, fakePan, fakeCard]) {
+          expect(line).not.toContain(secret);
+        }
+      }
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it('serves production static files same-origin with no CORS, blocks path traversal, and falls back only for non-/api GET routes', async () => {
+    const tmpStaticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-static-'));
+    fs.writeFileSync(path.join(tmpStaticDir, 'index.html'), '<!doctype html><title>PII Shield</title>');
+    const app = createApp({ upstreamUrl: upstreamBaseUrl, staticDir: tmpStaticDir });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+    const parsed = new URL(baseUrl);
+
+    /**
+     * Sends raw un-normalized HTTP request paths over TCP so Node fetch does not strip '..' first.
+     * @param {string} rawPath
+     * @returns {Promise<string>}
+     */
+    const sendRawGet = (rawPath) =>
+      new Promise((resolve, reject) => {
+        const socket = net.connect(Number(parsed.port), parsed.hostname, () => {
+          socket.write(`GET ${rawPath} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+        });
+        /** @type {Buffer[]} */
+        const chunks = [];
+        socket.on('data', (c) => chunks.push(typeof c === 'string' ? Buffer.from(c) : c));
+        socket.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        socket.on('error', reject);
+      });
+
+    try {
+      const homeRes = await fetch(`${baseUrl}/`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(homeRes.status).toBe(200);
+      expect(homeRes.headers.get('access-control-allow-origin')).toBeNull();
+      expect(await homeRes.text()).toContain('<title>PII Shield</title>');
+
+      // Non-API GET falls back to index.html
+      const spaRes = await fetch(`${baseUrl}/playground-view`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(spaRes.status).toBe(200);
+      expect(spaRes.headers.get('access-control-allow-origin')).toBeNull();
+      expect(await spaRes.text()).toContain('<title>PII Shield</title>');
+
+      // Unknown /api GET returns JSON 404 (never index.html)
+      const missingApi = await fetch(`${baseUrl}/api/does-not-exist`);
+      expect(missingApi.status).toBe(404);
+      const errJson = await missingApi.json();
+      expect(errJson.error?.message).toBe('Route not found.');
+
+      // Non-GET unknown route does not fall back to index.html
+      const postUnknown = await fetch(`${baseUrl}/playground-view`, { method: 'POST' });
+      expect(postUnknown.status).toBe(404);
+
+      // Path traversal and dotfile/dot-directory variants rejected with 403
+      fs.writeFileSync(path.join(tmpStaticDir, '.env'), 'FAKE_DOTENV_TOKEN=no_leak\n');
+      fs.mkdirSync(path.join(tmpStaticDir, '.git'));
+      fs.writeFileSync(path.join(tmpStaticDir, '.git', 'config'), '[core]\nrepositoryformatversion = 0\n');
+
+      for (const badPath of [
+        '/../package.json',
+        '/%2e%2e/package.json',
+        '/%2e%2e%2fpackage.json',
+        '/%252e%252e/package.json',
+        '/%252e%252e%252fpackage.json',
+        '/assets/../package.json',
+        '/.env',
+        '/.git/config',
+      ]) {
+        const rawResp = await sendRawGet(badPath);
+        expect(rawResp).toContain('HTTP/1.1 403 Forbidden');
+        expect(rawResp).not.toContain('"pii-shield"');
+        expect(rawResp).not.toContain('FAKE_DOTENV_TOKEN');
+        expect(rawResp).not.toContain('repositoryformatversion');
+      }
+
+      // Reject null bytes (400), malformed percent encoding (400), and > 2048-char URIs (414)
+      expect(await sendRawGet('/foo%00.js')).toContain('HTTP/1.1 400 Bad Request');
+      expect(await sendRawGet('/bad%ZZpath')).toContain('HTTP/1.1 400 Bad Request');
+      expect(await sendRawGet(`/${'a'.repeat(2100)}`)).toContain('HTTP/1.1 414 URI Too Long');
+
+      // Symlinks pointing outside staticDir must be rejected with 403
+      const outsideSecretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-outside-'));
+      const outsideSecretFile = path.join(outsideSecretDir, 'outside-secret.txt');
+      fs.writeFileSync(outsideSecretFile, 'EXTERNAL_SYMLINK_LEAK');
+      fs.symlinkSync(outsideSecretFile, path.join(tmpStaticDir, 'escape-link.txt'));
+
+      try {
+        const symRes = await fetch(`${baseUrl}/escape-link.txt`);
+        expect(symRes.status).toBe(403);
+        const symText = await symRes.text();
+        expect(symText).not.toContain('EXTERNAL_SYMLINK_LEAK');
+      } finally {
+        fs.rmSync(outsideSecretDir, { recursive: true, force: true });
+      }
+    } finally {
+      await closeServer(server);
+      fs.rmSync(tmpStaticDir, { recursive: true, force: true });
     }
   });
 });

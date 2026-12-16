@@ -4,6 +4,12 @@ import { detectEmails } from './email.js';
 import { detectPans } from './pan.js';
 import { detectPhones } from './phone.js';
 
+/**
+ * @typedef {import('./email.js').PiiMatch} PiiMatch
+ * @typedef {import('./email.js').PiiType} PiiType
+ */
+
+/** @type {Record<PiiType, number>} */
 const TYPE_PRIORITY = {
   EMAIL: 0,
   CREDIT_CARD: 1,
@@ -17,10 +23,13 @@ const TYPE_PRIORITY = {
  * 1. Email matches ahead of numeric detectors (e.g. 9876543210@example.com -> single EMAIL)
  * 2. Longest match first
  * 3. Detector specificity priority (CREDIT_CARD -> AADHAAR -> PAN -> PHONE)
+ * @param {string} text
+ * @returns {PiiMatch[]}
  */
 export function detectPii(text) {
   if (typeof text !== 'string' || !text) return [];
 
+  /** @type {PiiMatch[]} */
   const candidates = [
     ...detectEmails(text),
     ...detectCreditCards(text),
@@ -43,6 +52,7 @@ export function detectPii(text) {
     return a.start - b.start;
   });
 
+  /** @type {PiiMatch[]} */
   const accepted = [];
   for (const cand of candidates) {
     const overlaps = accepted.some((existing) => cand.start < existing.end && cand.end > existing.start);

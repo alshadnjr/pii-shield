@@ -12,15 +12,26 @@ function makeFakeAadhaar(prefix11 = '23456789012') {
   throw new Error('Could not generate fake Verhoeff Aadhaar');
 }
 
+/**
+ * @param {http.Server} server
+ * @returns {Promise<string>}
+ */
 function listen(server) {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      resolve(`http://127.0.0.1:${port}`);
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        throw new Error('Expected IPv4/IPv6 server address');
+      }
+      resolve(`http://127.0.0.1:${addr.port}`);
     });
   });
 }
 
+/**
+ * @param {http.Server} server
+ * @returns {Promise<void>}
+ */
 function close(server) {
   return new Promise((resolve) => {
     server.close(() => resolve());
@@ -28,9 +39,11 @@ function close(server) {
 }
 
 async function runDemo() {
+  /** @type {Record<string, any> | null} */
   let receivedByUpstream = null;
 
   const mockUpstream = http.createServer((req, res) => {
+    /** @type {Buffer[]} */
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
@@ -41,7 +54,7 @@ async function runDemo() {
           id: 'chatcmpl-demo',
           object: 'chat.completion',
           created: 1734360000,
-          model: receivedByUpstream.model,
+          model: receivedByUpstream?.model ?? 'gpt-4o-mini',
           choices: [
             {
               index: 0,
@@ -84,8 +97,9 @@ async function runDemo() {
     console.log('1) Original prompt (client -> PII Shield):');
     console.log(`   ${originalPrompt}\n`);
 
+    const upstreamPayload = /** @type {Record<string, any> | null} */ (receivedByUpstream);
     console.log('2) Payload received by mock model (PII Shield -> upstream):');
-    console.log(`   ${receivedByUpstream.messages[0].content}\n`);
+    console.log(`   ${upstreamPayload?.messages?.[0]?.content ?? ''}\n`);
 
     console.log('3) Restored reply (PII Shield -> client):');
     console.log(`   ${restoredBody.choices[0].message.content}`);

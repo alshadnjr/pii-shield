@@ -1,0 +1,279 @@
+import http from 'node:http';
+import { expect, test } from '@playwright/test';
+import { SAMPLE_FAKE_PROMPT } from '../web/src/data/samplePrompts.js';
+import { createApp } from '../src/server.js';
+
+/**
+ * Computes relative luminance and WCAG 2.1 contrast ratio from CSS `rgb(r, g, b)` strings.
+ * @param {string} cssColor
+ * @returns {[number, number, number]}
+ */
+const CONSTRAST_HELPER_SOURCE = `
+function parseRgb(color) {
+  const m = /rgba?\\(\\s*(\\d+),\\s*(\\d+),\\s*(\\d+)/i.exec(color || '');
+  if (!m) return [0, 0, 0];
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+function luminance(rgb) {
+  const linear = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+function contrastRatio(fg, bg) {
+  const l1 = luminance(parseRgb(fg));
+  const l2 = luminance(parseRgb(bg));
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+function effectiveBackground(el) {
+  let cur = el;
+  while (cur) {
+    const bg = getComputedStyle(cur).backgroundColor;
+    if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+      return bg;
+    }
+    cur = cur.parentElement;
+  }
+  return getComputedStyle(document.body).backgroundColor;
+}
+`;
+
+/** @type {http.Server | null} */
+let server = null;
+let baseUrl = '';
+
+test.beforeAll(async () => {
+  const app = createApp();
+  server = http.createServer(app);
+  await new Promise((/** @type {(value?: unknown) => void} */ resolve) => {
+    server?.listen(0, '127.0.0.1', () => resolve());
+  });
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    throw new Error('Failed to bind local server on 127.0.0.1');
+  }
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+test.afterAll(async () => {
+  if (!server) return;
+  const active = server;
+  await new Promise((/** @type {(value?: unknown) => void} */ resolve) => {
+    active.close(() => resolve());
+  });
+});
+
+/**
+ * Attaches network/console guards proving localhost-only offline operation.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ allowApiError?: boolean }} [opts]
+ */
+function attachTelemetryGuards(page, opts = {}) {
+  /** @type {string[]} */
+  const consoleErrors = [];
+  /** @type {string[]} */
+  const pageErrors = [];
+  /** @type {string[]} */
+  const externalRequests = [];
+  /** @type {string[]} */
+  const failedRequests = [];
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text());
+    }
+  });
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message);
+  });
+  page.on('request', (req) => {
+    const reqUrl = req.url();
+    if (!reqUrl.startsWith(baseUrl) && !reqUrl.startsWith('data:') && !reqUrl.startsWith('blob:')) {
+      externalRequests.push(reqUrl);
+    }
+  });
+  page.on('response', (res) => {
+    if (res.status() >= 400 && !(opts.allowApiError && res.url().includes('/api/preview'))) {
+      failedRequests.push(`${res.status()} ${res.url()}`);
+    }
+  });
+
+  return { consoleErrors, pageErrors, externalRequests, failedRequests };
+}
+
+for (const vp of [
+  { name: 'desktop-1440x900', width: 1440, height: 900 },
+  { name: 'mobile-390x844', width: 390, height: 844 },
+]) {
+  for (const theme of /** @type {const} */ (['light', 'dark'])) {
+    test(`${vp.name} in ${theme} mode: contrast >= 4.5:1, hit areas >= 44px, zero overflow, zero external hosts`, async ({
+      browser,
+    }) => {
+      const context = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        colorScheme: theme,
+      });
+      const page = await context.newPage();
+      const guards = attachTelemetryGuards(page);
+
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.locator(`[data-theme="${theme}"]`).waitFor();
+
+      // Empty state visible initially
+      await expect(page.getByRole('heading', { name: 'No prompt inspected yet' })).toBeVisible();
+
+      // Load fake sample data and wait for populated state
+      await page.getByRole('button', { name: 'Load sample data' }).click();
+      await expect(page.getByRole('heading', { name: 'Simulated reply' })).toBeVisible();
+      await expect(page.getByText('alice.fake@example.com').first()).toBeVisible();
+      await expect(page.locator('.reply-subpanel').nth(0)).toContainText('[EMAIL_1]');
+      await expect(page.locator('.reply-subpanel').nth(1)).toContainText('alice.fake@example.com');
+
+      const metrics = await page.evaluate((helperSrc) => {
+        const fn = new Function(
+          `${helperSrc}
+          const buttons = Array.from(document.querySelectorAll('button, summary'));
+          const smallTargets = buttons
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return { label: (el.textContent || '').trim(), width: r.width, height: r.height };
+            })
+            .filter((item) => item.width < 44 || item.height < 44);
+
+          const measure = (selector) => {
+            const el = document.querySelector(selector);
+            if (!el) return null;
+            const fg = getComputedStyle(el).color;
+            const bg = effectiveBackground(el);
+            return Number(contrastRatio(fg, bg).toFixed(2));
+          };
+
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+            localStorageLength: window.localStorage.length,
+            sessionStorageLength: window.sessionStorage.length,
+            smallTargets,
+            contrasts: {
+              bodyText: measure('.mono-block'),
+              mutedText: measure('.composer-hint'),
+              accentText: measure('.btn-primary'),
+              regularButton: measure('.btn:not(.btn-primary):not(.btn-quiet)'),
+              quietButton: measure('.btn-quiet'),
+            },
+          };
+        `
+        );
+        return fn();
+      }, CONSTRAST_HELPER_SOURCE);
+
+      console.log(`MEASURED[${vp.name}][${theme}]:`, JSON.stringify(metrics.contrasts));
+
+      expect(metrics.overflow).toBe(false);
+      expect(metrics.smallTargets).toEqual([]);
+      expect(metrics.localStorageLength).toBe(0);
+      expect(metrics.sessionStorageLength).toBe(0);
+
+      for (const [label, ratio] of Object.entries(metrics.contrasts)) {
+        expect(ratio, `${vp.name} ${theme} contrast for ${label}`).toBeGreaterThanOrEqual(4.5);
+      }
+
+      expect(guards.externalRequests).toEqual([]);
+      expect(guards.consoleErrors).toEqual([]);
+      expect(guards.pageErrors).toEqual([]);
+      expect(guards.failedRequests).toEqual([]);
+
+      await context.close();
+    });
+  }
+}
+
+test('keyboard-only flow, Ctrl/Cmd+Enter submit, Escape closes modal returning focus, reduced motion, loading and error states', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: 'light',
+    reducedMotion: 'reduce',
+  });
+  const page = await context.newPage();
+  const guards = attachTelemetryGuards(page, { allowApiError: true });
+
+  await page.goto(baseUrl, { waitUntil: 'networkidle' });
+
+  // Verify reduced motion zeroes CSS transition durations
+  const reducedDuration = await page.evaluate(() => {
+    const pane = document.querySelector('.prompt-input');
+    return pane ? parseFloat(getComputedStyle(pane).transitionDuration) : 0;
+  });
+  expect(reducedDuration).toBeLessThanOrEqual(0.001);
+
+  // Keyboard Tab order: Privacy notice -> Theme toggle -> Prompt input -> Inspect & Mask
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Privacy notice' })).toBeFocused();
+
+  // Open Privacy notice via keyboard Enter, check dialog focus, close on Escape, check focus return
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close privacy notice' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Privacy notice' })).toBeFocused();
+
+  // Tab to theme toggle and then to textarea
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: /Switch to dark theme/i })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('Prompt text (use fake data only)')).toBeFocused();
+
+  // Empty submit triggers clear accessible validation error
+  const submitShortcut = process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter';
+  await page.keyboard.press(submitShortcut);
+  await expect(page.getByRole('alert')).toContainText('Enter sample text');
+
+  // Type fake prompt and verify loading skeleton state before populated response
+  /** @type {((value?: unknown) => void) | undefined} */
+  let releaseDelay;
+  const delayGate = new Promise((/** @type {(value?: unknown) => void} */ resolve) => {
+    releaseDelay = resolve;
+  });
+  await page.route('**/api/preview', async (route) => {
+    await delayGate;
+    await route.continue();
+  });
+
+  await page.getByLabel('Prompt text (use fake data only)').fill(SAMPLE_FAKE_PROMPT);
+  await page.keyboard.press(submitShortcut);
+
+  await expect(page.locator('[aria-busy="true"][aria-label="Masking in progress"]')).toBeVisible();
+  const unlock = /** @type {((value?: unknown) => void) | undefined} */ (releaseDelay);
+  unlock?.();
+  await expect(page.getByRole('heading', { name: 'Simulated reply' })).toBeVisible();
+  await expect(page.getByText('View allowlisted JSON body')).toBeVisible();
+
+  await page.unroute('**/api/preview');
+
+  // Assert zero console/page/external errors across all normal interactive & loading flows
+  expect(guards.externalRequests).toEqual([]);
+  expect(guards.consoleErrors).toEqual([]);
+  expect(guards.pageErrors).toEqual([]);
+
+  // Force API error and confirm alert appears while preserving textarea input
+  await page.route('**/api/preview', (route) =>
+    route.fulfill({
+      status: 502,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { message: 'Simulated backend outage.' } }),
+    })
+  );
+  await page.getByRole('button', { name: 'Inspect & Mask' }).click();
+  await expect(page.getByRole('alert')).toContainText('Simulated backend outage.');
+  await expect(page.getByLabel('Prompt text (use fake data only)')).toHaveValue(SAMPLE_FAKE_PROMPT);
+
+  expect(guards.externalRequests).toEqual([]);
+  expect(guards.pageErrors).toEqual([]);
+
+  await context.close();
+});

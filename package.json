@@ -4,20 +4,34 @@
   "description": "Privacy proxy that detects and masks personal data before prompts reach AI models.",
   "type": "module",
   "private": true,
+  "workspaces": [
+    "web"
+  ],
   "engines": {
-    "node": ">=20.0.0"
+    "node": "^20.19.0 || ^22.13.0 || >=24.0.0"
   },
   "scripts": {
     "start": "node src/server.js",
     "demo": "node scripts/demo.js",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "build": "node --check src/server.js && node --check src/mask.js && node --check scripts/demo.js && npm --workspace=web run build",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
     "express": "^4.21.2"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "^7.0.2",
     "vitest": "^4.1.12"
   }
 }

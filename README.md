@@ -61,7 +61,7 @@ When an application sends prompts directly to an external LLM API, sensitive use
 
 ## Quick Start
 
-Requires Node.js 20 or newer (CI pins Node `22.24.0`; Vite 8 requires Node `>=20.19.0` or `>=22.12.0`).
+Requires Node.js `20.19+`, `22.13+`, or `24+` (matching `engines.node` for ESLint 10 and Vite 8; CI pins Node `22.24.0`).
 
 ```bash
 git clone https://github.com/alshadnjr/pii-shield.git
@@ -193,7 +193,7 @@ Overlap resolution selects the longest match first, with email winning over numb
 | **Protect AI LLM Guard** (`protectai/llm-guard`) | Python, MIT | NER (`Presidio` / `spaCy` / transformers) + regex (`Anonymize`) | Detects person names; street address support `unverified` | Yes (`Anonymize` + `Vault` + `Deanonymize` output scanner) | Exposes `/analyze/*` & `/scan/*` API via `llm_guard_api`; drop-in OpenAI proxy `unverified` | Self-hosted, free |
 | **Google Cloud Sensitive Data Protection** | Managed cloud API (proprietary) | Cloud DLP `infoTypes` (200+ ML/regex/checksum detectors) | Yes (`PERSON_NAME`, `STREET_ADDRESS`) | Yes (cryptographic tokenization & FPE via Cloud KMS) | No (content & storage de-identification API) | Managed GCP, pay-as-you-go (`~$3.00/GB` inspect, `~$2.00/GB` transform; exact current free-tier thresholds beyond summary `unverified`) |
 | **scrubadub** (`LeapBeyond/scrubadub`) | Python, Apache-2.0 | Modular detectors (regex, `python-phonenumbers`, optional NER) | Yes (`Names` via optional NLP plugins; `Addresses`/postal codes US, GB, CA) | No built-in restore (`scrubadub.clean` is one-way) | No (Python library only) | Self-hosted, free |
-| **PII Shield** (`alshadnjr/pii-shield`) | Node.js 20+ (`web/` in React+Vite), MIT | Deterministic regex + checksums (Verhoeff, Luhn), 5 entity types | No (free-text names and addresses pass through unmasked) | Yes (single-pass per-request in-memory `Map`) | Yes (`POST /v1/chat/completions` + offline `/api/preview`) | Self-hosted localhost (`127.0.0.1`), free (learning prototype, unaudited) |
+| **PII Shield** (`alshadnjr/pii-shield`) | Node.js `>=20.19` (`20.19+`, `22.13+`, `24+`; `web/` in React+Vite), MIT | Deterministic regex + checksums (Verhoeff, Luhn), 5 entity types | No (free-text names and addresses pass through unmasked) | Yes (single-pass per-request in-memory `Map`) | Yes (`POST /v1/chat/completions` + offline `/api/preview`) | Self-hosted localhost (`127.0.0.1`), free (learning prototype, unaudited) |
 
 ## Limitations
 

@@ -591,6 +591,11 @@ describe('PII Shield HTTP server', () => {
       expect(data.maskedPrompt).toBe(
         'Contact [EMAIL_1], [PHONE_1], PAN [PAN_1], Aadhaar [AADHAAR_1], card [CREDIT_CARD_1].'
       );
+      const upstreamPayloadJson = JSON.stringify(data.upstreamPayload);
+      for (const secret of [fakeEmail, fakePhone, fakeAadhaar, fakePan, fakeCard]) {
+        expect(data.maskedPrompt).not.toContain(secret);
+        expect(upstreamPayloadJson).not.toContain(secret);
+      }
       expect(data.upstreamPayload).toEqual({
         model: 'gpt-4o-mini',
         messages: [{ role: 'user', content: data.maskedPrompt }],
@@ -607,6 +612,19 @@ describe('PII Shield HTTP server', () => {
       expect(data.simulatedReply.masked).not.toContain(fakeEmail);
       expect(data.simulatedReply.restored).toContain(fakeEmail);
       expect(data.simulatedReply.restored).toContain(fakeCard);
+
+      // A second request uses its own isolated placeholder map with no shared state
+      const secondEmail = 'second.bob@example.com';
+      const secondRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: `Email ${secondEmail}` }),
+      });
+      expect(secondRes.status).toBe(200);
+      const secondData = await secondRes.json();
+      expect(secondData.maskedPrompt).toBe('Email [EMAIL_1]');
+      expect(secondData.simulatedReply.restored).toContain(secondEmail);
+      expect(secondData.simulatedReply.restored).not.toContain(fakeEmail);
 
       // Invalid prompt, bad JSON, wrong Content-Type, and oversized payload fail closed
       const emptyRes = await fetch(`${baseUrl}/api/preview`, {

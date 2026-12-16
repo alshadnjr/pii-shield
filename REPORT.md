@@ -49,7 +49,7 @@ All 8 skills are installed locally under `.agents/skills/` (gitignored) at exact
 
 ## 6. Unverified / Known Gaps
 
-- **Playwright E2E excluded from CI:** `.github/workflows/ci.yml` runs `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` on Node `22.24.0` with pinned action SHAs and `permissions: contents: read`. `npm run e2e` is not run in GitHub Actions to avoid unpinned Chromium downloads; run locally after `npx playwright install chromium`.
+- **GitHub Actions CI & Playwright E2E:** `.github/workflows/ci.yml` had not run on GitHub prior to opening Draft PR `#1` on `feat/playground`. The first real GitHub Actions CI run completed cleanly after opening PR `#1` (run [`49845052112`](https://github.com/alshadnjr/pii-shield/actions/runs/49845052112), `pull_request`, `conclusion: success`, Node `22.24.0`, running `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`), and subsequent pushes re-trigger CI on `feat/playground`. `npm run e2e` remains excluded from GitHub Actions to avoid unpinned Chromium downloads and must be run locally after `npx playwright install chromium`.
 - **Live upstream LLM calls untested:** `POST /v1/chat/completions` was tested only against an ephemeral local mock HTTP server (`127.0.0.1`), not against live `api.openai.com` with a real API key.
 - **Comparison table cells marked `unverified`:**
   - **Microsoft Presidio:** Default built-in street-address coverage across locales was not checked directly in source files (`unverified`).

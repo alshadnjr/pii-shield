@@ -1,0 +1,140 @@
+# PII Shield
+
+Local OpenAI-compatible privacy proxy that detects and masks personal identifiers in chat completion prompts before forwarding requests upstream, then restores the original values in the model's reply.
+
+## Problem
+
+When an application sends prompts directly to an external LLM API, sensitive user identifiers embedded in messages (email addresses, phone numbers, Aadhaar numbers, PANs, or credit card numbers) leave your environment and can appear in provider logs or telemetry. PII Shield sits between your app and the model API so only placeholders leave the proxy while your caller still receives a complete response.
+
+## Request Flow
+
+```
+  Client App                      PII Shield (127.0.0.1:3000)                 Upstream Model API
+      │                                       │                                       │
+      │  POST /v1/chat/completions            │                                       │
+      │  {"messages":[{"content":"..."}]}     │                                       │
+      ├──────────────────────────────────────>│                                       │
+      │                                       ├─ 1. Check Content-Type & JSON body    │
+      │                                       ├─ 2. Validate allowlist & types        │
+      │                                       │     (fail closed 400 on stream/tools) │
+      │                                       ├─ 3. Detect & mask PII in memory Map   │
+      │                                       │     (email, phone, Aadhaar, PAN, card)│
+      │                                       │                                       │
+      │                                       │  POST ${UPSTREAM_URL}/v1/chat/completions
+      │                                       │  Headers: Authorization, Content-Type │
+      │                                       │  Body: placeholders only              │
+      │                                       ├──────────────────────────────────────>│
+      │                                       │                                       │
+      │                                       │  200 OK with [EMAIL_1], [PAN_1], etc. │
+      │                                       │<──────────────────────────────────────┤
+      │                                       │                                       │
+      │                                       ├─ 4. Filter to allowlisted response    │
+      │                                       │     fields only                       │
+      │                                       ├─ 5. Single-pass restore from request  │
+      │  200 OK with restored values          │     Map (discard map right after)     │
+      │<──────────────────────────────────────┤                                       │
+```
+
+## Quick Start
+
+Requires Node.js 20 or newer.
+
+```bash
+git clone https://github.com/alshadnjr/pii-shield.git
+cd pii-shield
+npm install
+cp .env.example .env
+npm start
+```
+
+Check that the proxy is listening on localhost:
+
+```bash
+curl -s http://127.0.0.1:3000/health
+```
+
+Run the unit and integration test suite:
+
+```bash
+npm test
+```
+
+## Example Request (Fake Data Only)
+
+With PII Shield running on `http://127.0.0.1:3000`, send a standard Chat Completions request (replace `fake-api-key` with your upstream API key when talking to a real provider):
+
+```bash
+curl -s http://127.0.0.1:3000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer fake-api-key" \
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Draft a follow-up for alice@example.com on +91 98765 43210 regarding PAN ABCDE1234F."
+      }
+    ]
+  }'
+```
+
+The upstream server receives only:
+
+```json
+{
+  "model": "gpt-4o-mini",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Draft a follow-up for [EMAIL_1] on [PHONE_1] regarding PAN [PAN_1]."
+    }
+  ]
+}
+```
+
+When the model replies with those placeholders (`[EMAIL_1]`, `[PHONE_1]`, `[PAN_1]`), PII Shield restores `alice@example.com`, `+91 98765 43210`, and `ABCDE1234F` in `choices[].message.content` before returning the JSON response to your client.
+
+## Configuration
+
+See [`.env.example`](.env.example):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | Host interface the Express server binds to |
+| `PORT` | `3000` | Port the proxy listens on |
+| `UPSTREAM_URL` | `https://api.openai.com` | Base URL for the OpenAI-compatible upstream API |
+| `MAX_BODY_SIZE` | `1mb` | Maximum accepted JSON request body size |
+| `UPSTREAM_TIMEOUT_MS` | `30000` | Timeout in milliseconds for upstream requests |
+
+## Detectors
+
+Each detector lives in `src/detectors/`:
+
+- **Email** (`email.js`): RFC-style email addresses. Takes priority ahead of numeric detectors during overlap resolution so `9876543210@example.com` masks as a single `[EMAIL_1]`.
+- **Phone** (`phone.js`): India (`+91`, leading `0`, 10-digit mobile formats with spaces/hyphens) and international numbers (`+` country codes and parenthesized area codes), excluding ISO dates and short numbers.
+- **Aadhaar** (`aadhaar.js`): 12-digit numbers (plain, spaced, or hyphenated, first digit `2` through `9`) validated with the Verhoeff checksum.
+- **PAN** (`pan.js`): Indian Permanent Account Number (`[A-Z]{5}[0-9]{4}[A-Z]`).
+- **Credit Card** (`creditCard.js`): 13 to 19 digit card numbers (plain, spaced, or hyphenated) validated with the Luhn checksum.
+
+Overlap resolution selects the longest match first, with email winning over number detectors at identical spans.
+
+## Security Design
+
+- **Per-request in-memory mapping only:** Each request gets its own fresh `Map` inside `maskRequestPayload`. There is no global map, database, or file persistence of masked values.
+- **Collision-safe placeholders:** Before masking, existing tokens matching `\[[A-Za-z0-9_-]+\]` in the prompt are reserved so generated placeholders never collide with user text.
+- **Single-pass restoration:** `restoreText` replaces placeholders in one regex pass so restored values are never re-processed, and unknown placeholders stay unchanged.
+- **Strict request allowlist and fail-closed validation:** Only `model`, `messages` (`system`, `developer`, `user`, `assistant`, optional string `name`, string content or `text` parts), `stop`, `temperature`, `top_p`, `n`, `max_tokens`, `max_completion_tokens`, `presence_penalty`, `frequency_penalty`, `seed`, and `stream: false` are forwarded. Unlisted fields (such as `response_format`, `user`, or custom metadata) are dropped. Non-JSON content types, bad JSON, streaming (`stream: true`), tool/function calls, image parts, and masking errors fail closed with zero upstream calls.
+- **Isolated upstream requests:** Upstream URL is constructed solely from `UPSTREAM_URL` (never from request headers, query params, or paths), HTTP redirects are not followed (`redirect: 'manual'`), and upstream headers are built from scratch with `Content-Type` and `Authorization` only.
+- **Allowlisted responses and silent error handling:** Upstream responses are filtered to `id`, `object`, `created`, `model`, `choices`, and numeric `usage` fields; placeholders are restored in `choices[].message.content` (and `refusal` if present) and unlisted fields are dropped. Error responses never log or echo raw request bodies, upstream error bodies, or `Authorization` headers.
+- **Localhost binding:** Binds to `127.0.0.1` by default.
+
+## Limitations
+
+- **Names and addresses are not detected:** Free-text person names, street addresses, or unstructured context cannot be matched by regex/checksum rules and will pass through unmasked.
+- **Mistyped or obfuscated values can pass through:** Numbers that fail Verhoeff (Aadhaar) or Luhn (credit cards) checksums, spaced-out text like `a l i c e @ ...`, or non-standard formats will not be masked.
+- **Unsupported OpenAI features:** Streaming (`stream: true`), tool/function calling, audio/image content parts, and `response_format` schemas are rejected or dropped rather than forwarded.
+- **Not security-audited:** This is a learning project and has not undergone a formal third-party security audit.
+
+## License
+
+[MIT](LICENSE) © 2026 Alshadh

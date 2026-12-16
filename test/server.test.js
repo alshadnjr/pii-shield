@@ -1,0 +1,433 @@
+import http from 'node:http';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isValidVerhoeff } from '../src/detectors/aadhaar.js';
+import { buildUpstreamChatCompletionsUrl, createApp } from '../src/server.js';
+
+function makeFakeAadhaar(prefix11 = '23456789012') {
+  for (let d = 0; d <= 9; d += 1) {
+    const candidate = `${prefix11}${d}`;
+    if (isValidVerhoeff(candidate)) {
+      return `${candidate.slice(0, 4)} ${candidate.slice(4, 8)} ${candidate.slice(8, 12)}`;
+    }
+  }
+  throw new Error('Failed to generate fake Verhoeff Aadhaar');
+}
+
+function listenServer(server) {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve(`http://127.0.0.1:${addr.port}`);
+    });
+  });
+}
+
+function closeServer(server) {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+  });
+}
+
+describe('PII Shield HTTP server', () => {
+  let upstreamServer;
+  let upstreamBaseUrl;
+  let upstreamRequests;
+  let upstreamHandler;
+
+  let redirectTargetServer;
+  let redirectTargetUrl;
+  let redirectTargetHits;
+
+  let consoleSpy;
+  let capturedConsole;
+
+  beforeAll(async () => {
+    redirectTargetHits = 0;
+    redirectTargetServer = http.createServer((_req, res) => {
+      redirectTargetHits += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ leaked_redirect: true }));
+    });
+    redirectTargetUrl = await listenServer(redirectTargetServer);
+
+    upstreamRequests = [];
+    upstreamHandler = (_req, _bodyText, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'chatcmpl-default', choices: [] }));
+    };
+
+    upstreamServer = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        const bodyText = Buffer.concat(chunks).toString('utf8');
+        upstreamRequests.push({
+          method: req.method,
+          url: req.url,
+          headers: { ...req.headers },
+          bodyText,
+        });
+        upstreamHandler(req, bodyText, res);
+      });
+    });
+    upstreamBaseUrl = await listenServer(upstreamServer);
+  });
+
+  afterAll(async () => {
+    await closeServer(upstreamServer);
+    await closeServer(redirectTargetServer);
+  });
+
+  beforeEach(() => {
+    upstreamRequests = [];
+    redirectTargetHits = 0;
+    capturedConsole = [];
+    const recordLog = (...args) => {
+      capturedConsole.push(args.map(String).join(' '));
+    };
+    consoleSpy = {
+      log: vi.spyOn(console, 'log').mockImplementation(recordLog),
+      warn: vi.spyOn(console, 'warn').mockImplementation(recordLog),
+      error: vi.spyOn(console, 'error').mockImplementation(recordLog),
+    };
+  });
+
+  afterEach(() => {
+    consoleSpy.log.mockRestore();
+    consoleSpy.warn.mockRestore();
+    consoleSpy.error.mockRestore();
+  });
+
+  it('serves GET /health without touching upstream', async () => {
+    const app = createApp({ upstreamUrl: upstreamBaseUrl });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      const res = await fetch(`${baseUrl}/health`);
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body).toEqual({ status: 'ok', service: 'pii-shield' });
+      expect(upstreamRequests).toHaveLength(0);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it('builds upstream URL strictly from UPSTREAM_URL', () => {
+    expect(buildUpstreamChatCompletionsUrl('https://api.openai.com')).toBe(
+      'https://api.openai.com/v1/chat/completions'
+    );
+    expect(buildUpstreamChatCompletionsUrl('https://proxy.example.com/v1/')).toBe(
+      'https://proxy.example.com/v1/chat/completions'
+    );
+    expect(() => buildUpstreamChatCompletionsUrl('ftp://bad.example.com')).toThrow();
+  });
+
+  it('masks all PII, strips extra headers and fields, restores response round-trip, and drops unallowlisted response fields', async () => {
+    const fakeEmail = 'alice.fake@example.com';
+    const fakePhone = '+91 98765 43210';
+    const fakeAadhaar = makeFakeAadhaar();
+    const fakePan = 'ABCDE1234F';
+    const fakeCard = '4111-1111-1111-1111';
+    const fakeApiKey = 'Bearer fake-test-api-key-999';
+
+    let capturedFetchHeaders = null;
+    const wrappedFetch = (url, init) => {
+      capturedFetchHeaders = init.headers;
+      return globalThis.fetch(url, init);
+    };
+
+    upstreamHandler = (_req, bodyText, res) => {
+      const sent = JSON.parse(bodyText);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          id: 'chatcmpl-test-1',
+          object: 'chat.completion',
+          created: 1734360000,
+          model: sent.model,
+          system_fingerprint: 'should-be-dropped',
+          x_extra_top_field: 'unrestored-[EMAIL_1]',
+          choices: [
+            {
+              index: 0,
+              x_choice_extra: 'should-drop',
+              message: {
+                role: 'assistant',
+                x_msg_extra: 'should-drop',
+                refusal: 'Refusal for [EMAIL_1]',
+                content:
+                  'User [EMAIL_1], phone [PHONE_1], Aadhaar [AADHAAR_1], PAN [PAN_1], card [CREDIT_CARD_1].',
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: {
+            prompt_tokens: 25,
+            completion_tokens: 18,
+            total_tokens: 43,
+            extra_text: 'drop-me',
+          },
+        })
+      );
+    };
+
+    const app = createApp({ upstreamUrl: upstreamBaseUrl, fetchImpl: wrappedFetch });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      const res = await fetch(`${baseUrl}/v1/chat/completions?override=https://evil.example`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: fakeApiKey,
+          Cookie: 'session=secret-cookie-value',
+          'X-User-Secret': fakeEmail,
+          'X-Forwarded-Host': 'evil.example',
+        },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          temperature: 0.1,
+          response_format: { type: 'json_schema', schema: fakeEmail },
+          user: fakeEmail,
+          stop: [`CALL ${fakePhone}`],
+          messages: [
+            {
+              role: 'user',
+              name: fakeEmail,
+              extra_hidden: fakePan,
+              content: [
+                { type: 'text', text: `Email ${fakeEmail}, Phone ${fakePhone}` },
+                { type: 'text', text: `IDs ${fakeAadhaar}, ${fakePan}, Card ${fakeCard}` },
+              ],
+            },
+          ],
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const json = await res.json();
+
+      // Upstream saw exactly one request to the configured path only
+      expect(upstreamRequests).toHaveLength(1);
+      expect(upstreamRequests[0].url).toBe('/v1/chat/completions');
+
+      // Upstream headers were built from scratch with only Content-Type and Authorization
+      expect(Object.keys(capturedFetchHeaders).sort()).toEqual(['Authorization', 'Content-Type']);
+      expect(capturedFetchHeaders.Authorization).toBe(fakeApiKey);
+      expect(capturedFetchHeaders['Content-Type']).toBe('application/json');
+      expect(upstreamRequests[0].headers.cookie).toBeUndefined();
+      expect(upstreamRequests[0].headers['x-user-secret']).toBeUndefined();
+      expect(upstreamRequests[0].headers['x-forwarded-host']).toBeUndefined();
+
+      // Zero raw PII left the proxy
+      const upstreamRawBody = upstreamRequests[0].bodyText;
+      for (const secret of [fakeEmail, fakePhone, fakeAadhaar, fakePan, fakeCard]) {
+        expect(upstreamRawBody).not.toContain(secret);
+      }
+
+      const upstreamJson = JSON.parse(upstreamRawBody);
+      expect(upstreamJson).not.toHaveProperty('response_format');
+      expect(upstreamJson).not.toHaveProperty('user');
+      expect(upstreamJson.messages[0]).not.toHaveProperty('extra_hidden');
+      expect(upstreamJson.messages[0].name).toBe('[EMAIL_1]');
+      expect(upstreamJson.stop).toEqual(['CALL [PHONE_1]']);
+      expect(upstreamJson.messages[0].content).toEqual([
+        { type: 'text', text: 'Email [EMAIL_1], Phone [PHONE_1]' },
+        { type: 'text', text: 'IDs [AADHAAR_1], [PAN_1], Card [CREDIT_CARD_1]' },
+      ]);
+
+      // Response keeps only allowlisted fields and restores placeholders
+      expect(Object.keys(json).sort()).toEqual([
+        'choices',
+        'created',
+        'id',
+        'model',
+        'object',
+        'usage',
+      ]);
+      expect(json).not.toHaveProperty('system_fingerprint');
+      expect(json).not.toHaveProperty('x_extra_top_field');
+      expect(json.choices[0]).not.toHaveProperty('x_choice_extra');
+      expect(json.choices[0].message).not.toHaveProperty('x_msg_extra');
+      expect(json.usage).toEqual({
+        prompt_tokens: 25,
+        completion_tokens: 18,
+        total_tokens: 43,
+      });
+      expect(json.choices[0].message.content).toBe(
+        `User ${fakeEmail}, phone ${fakePhone}, Aadhaar ${fakeAadhaar}, PAN ${fakePan}, card ${fakeCard}.`
+      );
+      expect(json.choices[0].message.refusal).toBe(`Refusal for ${fakeEmail}`);
+
+      for (const line of capturedConsole) {
+        for (const secret of [fakeEmail, fakePhone, fakeAadhaar, fakePan, fakeCard, 'fake-test-api-key-999']) {
+          expect(line).not.toContain(secret);
+        }
+      }
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it('rejects bad JSON, unsupported content types, oversized payloads, streaming, and tool calls with zero upstream calls and no leaks', async () => {
+    const fakeEmail = 'leak-check-44@example.com';
+    const fakeKey = 'Bearer fake-secret-bearer-777';
+    const app = createApp({ upstreamUrl: upstreamBaseUrl, maxBodySize: 200 });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      // 1. Unsupported Content-Type
+      const r1 = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain', Authorization: fakeKey },
+        body: `hello ${fakeEmail}`,
+      });
+      expect(r1.status).toBe(400);
+      const b1Text = await r1.text();
+      expect(b1Text).not.toContain(fakeEmail);
+      expect(b1Text).not.toContain('fake-secret-bearer-777');
+
+      // 2. Malformed JSON
+      const r2 = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: `{"model":"gpt-4o-mini","secret":"${fakeEmail}",`,
+      });
+      expect(r2.status).toBe(400);
+      const b2Text = await r2.text();
+      expect(JSON.parse(b2Text).error.message).toBe('Invalid JSON request body.');
+      expect(b2Text).not.toContain(fakeEmail);
+
+      // 3. Oversized body (> 200 bytes)
+      const r3 = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: `${fakeEmail} `.repeat(20) }],
+        }),
+      });
+      expect(r3.status).toBe(413);
+      const b3Text = await r3.text();
+      expect(b3Text).not.toContain(fakeEmail);
+
+      // 4. Streaming rejected
+      const r4 = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          stream: true,
+          messages: [{ role: 'user', content: fakeEmail }],
+        }),
+      });
+      expect(r4.status).toBe(400);
+
+      // 5. Tool calls rejected
+      const r5 = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          tools: [{ type: 'function', function: { name: 'lookup' } }],
+          messages: [{ role: 'user', content: fakeEmail }],
+        }),
+      });
+      expect(r5.status).toBe(400);
+
+      // 6. Invalid model type rejected
+      const r6 = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: JSON.stringify({
+          model: 42,
+          messages: [{ role: 'user', content: fakeEmail }],
+        }),
+      });
+      expect(r6.status).toBe(400);
+
+      expect(upstreamRequests).toHaveLength(0);
+
+      for (const line of capturedConsole) {
+        expect(line).not.toContain(fakeEmail);
+        expect(line).not.toContain('fake-secret-bearer-777');
+      }
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it('never follows upstream redirects, hides raw upstream error bodies, and handles timeouts cleanly', async () => {
+    const fakeKey = 'Bearer fake-upstream-key-111';
+    const app = createApp({ upstreamUrl: upstreamBaseUrl, upstreamTimeoutMs: 120 });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      // 1. Upstream 302 redirect is rejected, never followed
+      upstreamHandler = (_req, _bodyText, res) => {
+        res.writeHead(302, { Location: `${redirectTargetUrl}/steal` });
+        res.end();
+      };
+      const redirectRes = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hi' }],
+        }),
+      });
+      expect(redirectRes.status).toBe(502);
+      expect(redirectTargetHits).toBe(0);
+
+      // 2. Upstream 500 error text is never leaked to caller or console
+      const upstreamSecretText = 'RAW_UPSTREAM_FAILURE Bearer fake-upstream-key-111';
+      upstreamHandler = (_req, _bodyText, res) => {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: upstreamSecretText } }));
+      };
+      const errRes = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hi' }],
+        }),
+      });
+      expect(errRes.status).toBe(502);
+      const errBody = await errRes.text();
+      expect(errBody).not.toContain('RAW_UPSTREAM_FAILURE');
+      expect(errBody).not.toContain('fake-upstream-key-111');
+
+      // 3. Upstream timeout returns 504
+      upstreamHandler = (_req, _bodyText, res) => {
+        setTimeout(() => {
+          if (!res.writableEnded) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ choices: [] }));
+          }
+        }, 400);
+      };
+      const timeoutRes = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: 'Hi' }],
+        }),
+      });
+      expect(timeoutRes.status).toBe(504);
+
+      for (const line of capturedConsole) {
+        expect(line).not.toContain('RAW_UPSTREAM_FAILURE');
+        expect(line).not.toContain('fake-upstream-key-111');
+      }
+    } finally {
+      await closeServer(server);
+    }
+  });
+});

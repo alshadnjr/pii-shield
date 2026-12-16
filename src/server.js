@@ -1,5 +1,7 @@
 import 'dotenv/config';
-import { pathToFileURL } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { MaskError, maskRequestPayload } from './mask.js';
 
@@ -14,6 +16,7 @@ import { MaskError, maskRequestPayload } from './mask.js';
  * @property {string | number} [maxBodySize]
  * @property {number} [upstreamTimeoutMs]
  * @property {typeof globalThis.fetch} [fetchImpl]
+ * @property {string} [staticDir]
  */
 
 export const DEFAULT_HOST = '127.0.0.1';
@@ -22,6 +25,10 @@ const DEFAULT_UPSTREAM_URL = 'https://api.openai.com';
 const DEFAULT_MAX_BODY_SIZE = '1mb';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_MODEL = 'gpt-4o-mini';
+const DEFAULT_STATIC_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../web/dist'
+);
 
 /**
  * Parses a numeric or unit byte limit (e.g. 1024, "512kb", "1mb").
@@ -459,6 +466,15 @@ export function createApp(options = {}) {
       next(err);
     }
   });
+
+  const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
+  const indexHtmlPath = path.join(staticDir, 'index.html');
+  if (fs.existsSync(indexHtmlPath)) {
+    app.use(express.static(staticDir));
+    app.get('/', (_req, res) => {
+      res.sendFile(indexHtmlPath);
+    });
+  }
 
   app.use((_req, res) => {
     res.status(404).json({

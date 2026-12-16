@@ -1,0 +1,89 @@
+import { useEffect, useRef } from 'react';
+import { X } from '@phosphor-icons/react';
+
+/**
+ * Accessible dialog summarizing draft privacy and usage terms for the localhost playground.
+ * @param {{ isOpen: boolean, onClose: () => void }} props
+ */
+export function PrivacyNoticeDialog({ isOpen, onClose }) {
+  /** @type {import('react').RefObject<HTMLButtonElement | null>} */
+  const closeButtonRef = useRef(null);
+  /** @type {import('react').RefObject<HTMLElement | null>} */
+  const previousFocusRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+
+    /** @param {KeyboardEvent} event */
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="privacy-dialog-title"
+      >
+        <div className="modal-header">
+          <h2 id="privacy-dialog-title" className="modal-title">
+            Terms &amp; Privacy Notice (Draft)
+          </h2>
+          <button
+            ref={closeButtonRef}
+            type="button"
+            className="btn"
+            aria-label="Close privacy notice"
+            onClick={onClose}
+          >
+            <X size={18} aria-hidden="true" />
+            <span>Close</span>
+          </button>
+        </div>
+        <div className="modal-body">
+          <p className="modal-note">
+            Draft notice for this open-source learning prototype. Use fake or synthetic text only.
+          </p>
+          <p>
+            When you click Inspect &amp; Mask, this page sends a same-origin request to{' '}
+            <code>POST /api/preview</code> on localhost (<code>127.0.0.1</code>). The server
+            reuses the masking engine in memory for that single request, never forwards prompts to
+            any upstream AI provider, and discards the mapping immediately after returning JSON.
+          </p>
+          <p>
+            No request bodies, masked values, or logs are written to disk or databases. This
+            playground sets no cookies, makes zero external network calls, and does not use{' '}
+            <code>localStorage</code> or analytics.
+          </p>
+          <p>
+            Regex and checksum detectors can miss names, free-text addresses, obfuscated text, or
+            mistyped numbers failing checksum validation. Do not enter sensitive personal data.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

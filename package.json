@@ -4,6 +4,9 @@
   "description": "Privacy proxy that detects and masks personal data before prompts reach AI models.",
   "type": "module",
   "private": true,
+  "workspaces": [
+    "web"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
@@ -11,8 +14,8 @@
     "start": "node src/server.js",
     "demo": "node scripts/demo.js",
     "lint": "eslint .",
-    "typecheck": "tsc -p tsconfig.json",
-    "build": "node --check src/server.js && node --check src/mask.js && node --check scripts/demo.js",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "build": "node --check src/server.js && node --check src/mask.js && node --check scripts/demo.js && npm --workspace=web run build",
     "test": "vitest run",
     "test:watch": "vitest"
   },

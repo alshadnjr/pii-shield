@@ -1,0 +1,205 @@
+import { useState } from 'react';
+import {
+  FileText,
+  Info,
+  Moon,
+  ShieldCheck,
+  Sun,
+  Trash,
+  WarningCircle,
+} from '@phosphor-icons/react';
+import { InspectionResults } from './components/InspectionResults.jsx';
+import { PrivacyNoticeDialog } from './components/PrivacyNoticeDialog.jsx';
+import { SAMPLE_FAKE_PROMPT } from './data/samplePrompts.js';
+
+/**
+ * @typedef {import('./components/InspectionResults.jsx').PreviewResponseData} PreviewResponseData
+ */
+
+/**
+ * @typedef {'light' | 'dark'} ThemeMode
+ * @typedef {'empty' | 'loading' | 'ready' | 'error'} PreviewStatus
+ */
+
+/** @returns {ThemeMode} */
+function getInitialTheme() {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'light';
+}
+
+export function App() {
+  const [theme, setTheme] = useState(getInitialTheme);
+  const [prompt, setPrompt] = useState('');
+  const [result, setResult] = useState(/** @type {PreviewResponseData | null} */ (null));
+  const [status, setStatus] = useState(/** @type {PreviewStatus} */ ('empty'));
+  const [errorMessage, setErrorMessage] = useState('');
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  /**
+   * @param {string} textToInspect
+   */
+  async function runInspection(textToInspect) {
+    if (!textToInspect.trim()) {
+      setErrorMessage('Enter sample text or click Load sample data before inspecting.');
+      setStatus('error');
+      return;
+    }
+
+    setErrorMessage('');
+    setStatus('loading');
+
+    try {
+      const response = await fetch('/api/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: textToInspect }),
+      });
+
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const serverMessage =
+          payload && typeof payload === 'object' && payload.error?.message
+            ? String(payload.error.message)
+            : 'Preview inspection failed.';
+        setErrorMessage(serverMessage);
+        setStatus(result ? 'ready' : 'error');
+        return;
+      }
+
+      setResult(/** @type {PreviewResponseData} */ (payload));
+      setStatus('ready');
+    } catch {
+      setErrorMessage('Could not reach the local preview server on 127.0.0.1.');
+      setStatus(result ? 'ready' : 'error');
+    }
+  }
+
+  /** @param {import('react').FormEvent<HTMLFormElement>} event */
+  function handleSubmit(event) {
+    event.preventDefault();
+    void runInspection(prompt);
+  }
+
+  function handleLoadSample() {
+    setPrompt(SAMPLE_FAKE_PROMPT);
+    setErrorMessage('');
+    void runInspection(SAMPLE_FAKE_PROMPT);
+  }
+
+  function handleClear() {
+    setPrompt('');
+    setResult(null);
+    setErrorMessage('');
+    setStatus('empty');
+  }
+
+  /** @param {import('react').KeyboardEvent<HTMLTextAreaElement>} event */
+  function handleKeyDown(event) {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void runInspection(prompt);
+    }
+  }
+
+  return (
+    <div className="app-shell" data-theme={theme}>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand-group">
+            <span className="brand-icon" aria-hidden="true">
+              <ShieldCheck size={20} weight="bold" />
+            </span>
+            <h1 className="brand-title">PII Shield</h1>
+            <span className="brand-tag">Local Playground</span>
+          </div>
+
+          <div className="topbar-actions">
+            <button type="button" className="btn btn-quiet" onClick={() => setPrivacyOpen(true)}>
+              <Info size={18} aria-hidden="true" />
+              <span>Privacy notice</span>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+            >
+              {theme === 'light' ? (
+                <Moon size={18} aria-hidden="true" />
+              ) : (
+                <Sun size={18} aria-hidden="true" />
+              )}
+              <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="main-content">
+        <form className="composer-card" onSubmit={handleSubmit} noValidate>
+          <div className="composer-header">
+            <label htmlFor="prompt-input" className="composer-label">
+              Prompt text (use fake data only)
+            </label>
+            <span className="composer-hint">Ctrl+Enter or Cmd+Enter to inspect</span>
+          </div>
+
+          <textarea
+            id="prompt-input"
+            className="prompt-input"
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Paste fake contact or billing text to see what leaves your machine..."
+            rows={4}
+          />
+
+          <div className="composer-actions">
+            <div className="button-row">
+              <button type="submit" className="btn btn-primary" disabled={status === 'loading'}>
+                <ShieldCheck size={18} aria-hidden="true" />
+                <span>{status === 'loading' ? 'Inspecting...' : 'Inspect & Mask'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={handleLoadSample}
+                disabled={status === 'loading'}
+              >
+                <FileText size={18} aria-hidden="true" />
+                <span>Load sample data</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                onClick={handleClear}
+                disabled={status === 'loading' || (!prompt && !result && !errorMessage)}
+              >
+                <Trash size={18} aria-hidden="true" />
+                <span>Clear</span>
+              </button>
+            </div>
+            <span className="char-counter">{prompt.length} chars</span>
+          </div>
+        </form>
+
+        <div aria-live="polite" className="results-region">
+          {errorMessage ? (
+            <div className="error-banner" role="alert">
+              <WarningCircle size={18} className="error-banner-icon" aria-hidden="true" />
+              <span>{errorMessage}</span>
+            </div>
+          ) : null}
+
+          <InspectionResults status={status} data={result} />
+        </div>
+      </main>
+
+      <PrivacyNoticeDialog isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+    </div>
+  );
+}
+
+export default App;

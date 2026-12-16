@@ -1,4 +1,7 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidVerhoeff } from '../src/detectors/aadhaar.js';
 import {
@@ -666,6 +669,31 @@ describe('PII Shield HTTP server', () => {
       }
     } finally {
       await closeServer(server);
+    }
+  });
+
+  it('serves production static files same-origin with no CORS while returning 404 JSON for unknown API routes', async () => {
+    const tmpStaticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-static-'));
+    fs.writeFileSync(path.join(tmpStaticDir, 'index.html'), '<!doctype html><title>PII Shield</title>');
+    const app = createApp({ upstreamUrl: upstreamBaseUrl, staticDir: tmpStaticDir });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      const homeRes = await fetch(`${baseUrl}/`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(homeRes.status).toBe(200);
+      expect(homeRes.headers.get('access-control-allow-origin')).toBeNull();
+      expect(await homeRes.text()).toContain('<title>PII Shield</title>');
+
+      const missingApi = await fetch(`${baseUrl}/api/does-not-exist`);
+      expect(missingApi.status).toBe(404);
+      const errJson = await missingApi.json();
+      expect(errJson.error?.message).toBe('Route not found.');
+    } finally {
+      await closeServer(server);
+      fs.rmSync(tmpStaticDir, { recursive: true, force: true });
     }
   });
 });

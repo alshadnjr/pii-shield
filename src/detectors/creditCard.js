@@ -1,5 +1,11 @@
 /**
+ * @typedef {import('./email.js').PiiMatch} PiiMatch
+ */
+
+/**
  * Validates a digit sequence using the Luhn mod-10 checksum.
+ * @param {string} digits
+ * @returns {boolean}
  */
 export function isValidLuhn(digits) {
   if (!/^\d{13,19}$/.test(digits) || /^0+$/.test(digits)) return false;
@@ -23,9 +29,12 @@ const CREDIT_CARD_REGEX =
 
 /**
  * Detects 13-19 digit credit card numbers (plain, spaced, or hyphenated) passing Luhn check.
+ * @param {string} text
+ * @returns {PiiMatch[]}
  */
 export function detectCreditCards(text) {
   if (typeof text !== 'string' || !text) return [];
+  /** @type {PiiMatch[]} */
   const matches = [];
   CREDIT_CARD_REGEX.lastIndex = 0;
 

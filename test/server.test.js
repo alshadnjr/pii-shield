@@ -1,7 +1,20 @@
 import http from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidVerhoeff } from '../src/detectors/aadhaar.js';
-import { buildUpstreamChatCompletionsUrl, createApp } from '../src/server.js';
+import {
+  DEFAULT_HOST,
+  buildUpstreamChatCompletionsUrl,
+  createApp,
+  startServer,
+} from '../src/server.js';
+
+/**
+ * @typedef {object} RecordedUpstreamRequest
+ * @property {string | undefined} method
+ * @property {string | undefined} url
+ * @property {http.IncomingHttpHeaders} headers
+ * @property {string} bodyText
+ */
 
 function makeFakeAadhaar(prefix11 = '23456789012') {
   for (let d = 0; d <= 9; d += 1) {
@@ -13,15 +26,26 @@ function makeFakeAadhaar(prefix11 = '23456789012') {
   throw new Error('Failed to generate fake Verhoeff Aadhaar');
 }
 
+/**
+ * @param {http.Server} server
+ * @returns {Promise<string>}
+ */
 function listenServer(server) {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        throw new Error('Expected TCP address from mock server');
+      }
       resolve(`http://127.0.0.1:${addr.port}`);
     });
   });
 }
 
+/**
+ * @param {http.Server} server
+ * @returns {Promise<void>}
+ */
 function closeServer(server) {
   return new Promise((resolve) => {
     server.close(() => resolve());
@@ -29,16 +53,25 @@ function closeServer(server) {
 }
 
 describe('PII Shield HTTP server', () => {
+  /** @type {http.Server} */
   let upstreamServer;
+  /** @type {string} */
   let upstreamBaseUrl;
+  /** @type {RecordedUpstreamRequest[]} */
   let upstreamRequests;
+  /** @type {(req: http.IncomingMessage, bodyText: string, res: http.ServerResponse) => void} */
   let upstreamHandler;
 
+  /** @type {http.Server} */
   let redirectTargetServer;
+  /** @type {string} */
   let redirectTargetUrl;
+  /** @type {number} */
   let redirectTargetHits;
 
+  /** @type {{ log: any, warn: any, error: any }} */
   let consoleSpy;
+  /** @type {string[]} */
   let capturedConsole;
 
   beforeAll(async () => {
@@ -57,6 +90,7 @@ describe('PII Shield HTTP server', () => {
     };
 
     upstreamServer = http.createServer((req, res) => {
+      /** @type {Buffer[]} */
       const chunks = [];
       req.on('data', (chunk) => chunks.push(chunk));
       req.on('end', () => {
@@ -82,6 +116,7 @@ describe('PII Shield HTTP server', () => {
     upstreamRequests = [];
     redirectTargetHits = 0;
     capturedConsole = [];
+    /** @param {...unknown} args */
     const recordLog = (...args) => {
       capturedConsole.push(args.map(String).join(' '));
     };
@@ -132,9 +167,11 @@ describe('PII Shield HTTP server', () => {
     const fakeCard = '4111-1111-1111-1111';
     const fakeApiKey = 'Bearer fake-test-api-key-999';
 
-    let capturedFetchHeaders = null;
+    /** @type {Record<string, string>} */
+    let capturedFetchHeaders = {};
+    /** @type {typeof globalThis.fetch} */
     const wrappedFetch = (url, init) => {
-      capturedFetchHeaders = init.headers;
+      capturedFetchHeaders = /** @type {Record<string, string>} */ (init?.headers ?? {});
       return globalThis.fetch(url, init);
     };
 
@@ -425,6 +462,132 @@ describe('PII Shield HTTP server', () => {
       for (const line of capturedConsole) {
         expect(line).not.toContain('RAW_UPSTREAM_FAILURE');
         expect(line).not.toContain('fake-upstream-key-111');
+      }
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it('binds to 127.0.0.1 by default via startServer', async () => {
+    expect(DEFAULT_HOST).toBe('127.0.0.1');
+    const server = startServer({ port: 0, upstreamUrl: upstreamBaseUrl });
+    await new Promise((resolve) => server.once('listening', resolve));
+    try {
+      const addr = server.address();
+      expect(addr && typeof addr === 'object' ? addr.address : null).toBe('127.0.0.1');
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it('POST /api/preview masks offline with zero upstream calls, no CORS, no API key, and no logs', async () => {
+    const fakeEmail = 'preview.alice@example.com';
+    const fakePhone = '+91 98765 43210';
+    const fakeAadhaar = makeFakeAadhaar();
+    const fakePan = 'ABCDE1234F';
+    const fakeCard = '4111-1111-1111-1111';
+
+    let fetchCallCount = 0;
+    /** @type {typeof globalThis.fetch} */
+    const failIfUpstreamCalled = async () => {
+      fetchCallCount += 1;
+      throw new Error('Upstream must never be called by /api/preview');
+    };
+
+    const app = createApp({
+      upstreamUrl: upstreamBaseUrl,
+      maxBodySize: 300,
+      fetchImpl: failIfUpstreamCalled,
+    });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      const prompt = `Contact ${fakeEmail}, ${fakePhone}, PAN ${fakePan}, Aadhaar ${fakeAadhaar}, card ${fakeCard}.`;
+
+      // Preflight OPTIONS must not grant CORS
+      const preflight = await fetch(`${baseUrl}/api/preview`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://evil.example',
+          'Access-Control-Request-Method': 'POST',
+        },
+      });
+      expect(preflight.headers.get('access-control-allow-origin')).toBeNull();
+      expect(preflight.headers.get('access-control-allow-methods')).toBeNull();
+
+      // Valid request requires no Authorization header and sets no CORS headers
+      const res = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example',
+        },
+        body: JSON.stringify({ prompt }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('access-control-allow-origin')).toBeNull();
+
+      const data = await res.json();
+      expect(data.original).toBe(prompt);
+      expect(data.maskedPrompt).toBe(
+        'Contact [EMAIL_1], [PHONE_1], PAN [PAN_1], Aadhaar [AADHAAR_1], card [CREDIT_CARD_1].'
+      );
+      expect(data.upstreamPayload).toEqual({
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'user', content: data.maskedPrompt }],
+      });
+      expect(data.countsByType).toEqual({
+        EMAIL: 1,
+        PHONE: 1,
+        AADHAAR: 1,
+        PAN: 1,
+        CREDIT_CARD: 1,
+      });
+      expect(data.totalMasked).toBe(5);
+      expect(data.simulatedReply.masked).toContain('[EMAIL_1]');
+      expect(data.simulatedReply.masked).not.toContain(fakeEmail);
+      expect(data.simulatedReply.restored).toContain(fakeEmail);
+      expect(data.simulatedReply.restored).toContain(fakeCard);
+
+      // Invalid prompt, bad JSON, wrong Content-Type, and oversized payload fail closed
+      const emptyRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: '   ' }),
+      });
+      expect(emptyRes.status).toBe(400);
+
+      const wrongTypeRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: prompt,
+      });
+      expect(wrongTypeRes.status).toBe(400);
+
+      const badJsonRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: `{"prompt":"${fakeEmail}`,
+      });
+      expect(badJsonRes.status).toBe(400);
+      expect(await badJsonRes.text()).not.toContain(fakeEmail);
+
+      const oversizedRes = await fetch(`${baseUrl}/api/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: `${fakeEmail} `.repeat(30) }),
+      });
+      expect(oversizedRes.status).toBe(413);
+      expect(await oversizedRes.text()).not.toContain(fakeEmail);
+
+      expect(fetchCallCount).toBe(0);
+      expect(upstreamRequests).toHaveLength(0);
+      for (const line of capturedConsole) {
+        for (const secret of [fakeEmail, fakePhone, fakeAadhaar, fakePan, fakeCard]) {
+          expect(line).not.toContain(secret);
+        }
       }
     } finally {
       await closeServer(server);

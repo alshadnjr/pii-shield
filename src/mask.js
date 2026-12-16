@@ -1,24 +1,59 @@
 import { detectPii } from './detectors/index.js';
 
+/**
+ * @typedef {import('./detectors/email.js').PiiMatch} PiiMatch
+ * @typedef {import('./detectors/email.js').PiiType} PiiType
+ * @typedef {Record<PiiType, number>} PiiCountsByType
+ *
+ * @typedef {object} MaskOptions
+ * @property {(text: string) => PiiMatch[]} [detector]
+ *
+ * @typedef {object} MaskResult
+ * @property {Record<string, any>} maskedBody
+ * @property {(text: string) => string} restoreText
+ * @property {(responseBody: Record<string, any>) => Record<string, any>} restoreResponse
+ * @property {number} placeholderCount
+ * @property {PiiCountsByType} countsByType
+ * @property {number} totalMasked
+ * @property {string[]} placeholders
+ */
+
 const ALLOWED_ROLES = new Set(['system', 'developer', 'user', 'assistant']);
 const PLACEHOLDER_TOKEN_REGEX = /\[[A-Za-z0-9_-]+\]/g;
 
 export class MaskError extends Error {
+  /**
+   * @param {string} message
+   * @param {number} [statusCode]
+   */
   constructor(message, statusCode = 400) {
     super(message);
     this.name = 'MaskError';
+    /** @type {number} */
     this.statusCode = statusCode;
   }
 }
 
+/**
+ * @param {string} str
+ * @returns {string}
+ */
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, any>}
+ */
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/**
+ * @param {string} text
+ * @param {Set<string>} reservedTokens
+ */
 function collectReservedTokensFromText(text, reservedTokens) {
   if (typeof text !== 'string' || !text) return;
   PLACEHOLDER_TOKEN_REGEX.lastIndex = 0;
@@ -28,6 +63,12 @@ function collectReservedTokensFromText(text, reservedTokens) {
   }
 }
 
+/**
+ * @param {unknown} value
+ * @param {string} fieldName
+ * @param {{ min?: number, max?: number, integer?: boolean }} [bounds]
+ * @returns {number}
+ */
 function validateFiniteNumber(value, fieldName, { min, max, integer = false } = {}) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new MaskError(`Invalid "${fieldName}" field; expected finite number.`, 400);
@@ -47,6 +88,8 @@ function validateFiniteNumber(value, fieldName, { min, max, integer = false } = 
 /**
  * Validates and extracts all text strings before masking so literal placeholder-like
  * tokens already present in the prompt can be reserved cleanly.
+ * @param {unknown} body
+ * @returns {Set<string>}
  */
 function validateAndCollectReserved(body) {
   if (!isPlainObject(body)) {
@@ -171,6 +214,9 @@ function validateAndCollectReserved(body) {
 /**
  * Restores masked placeholders in a string in a single regex pass so restored
  * values are never re-scanned and unknown placeholders stay unchanged.
+ * @param {string} text
+ * @param {Map<string, string>} placeholderToValue
+ * @returns {string}
  */
 export function restoreText(text, placeholderToValue) {
   if (typeof text !== 'string' || !text || !placeholderToValue || placeholderToValue.size === 0) {
@@ -183,17 +229,36 @@ export function restoreText(text, placeholderToValue) {
 
 /**
  * Validates an OpenAI chat completion request against the strict allowlist, masks PII
- * using a request-scoped mapping, and returns { maskedBody, restoreResponse, placeholderCount }.
+ * using a request-scoped mapping, and returns masked body, restorers, and counts.
  * Never mutates the caller's object and never includes raw input values in thrown errors.
+ * @param {Record<string, any>} body
+ * @param {MaskOptions} [options]
+ * @returns {MaskResult}
  */
 export function maskRequestPayload(body, options = {}) {
   const detector = options.detector || detectPii;
   const reservedTokens = validateAndCollectReserved(body);
 
+  /** @type {Map<string, string>} */
   const valueToPlaceholder = new Map();
+  /** @type {Map<string, string>} */
   const placeholderToValue = new Map();
+  /** @type {Map<string, number>} */
   const typeCounters = new Map();
+  /** @type {PiiCountsByType} */
+  const countsByType = {
+    EMAIL: 0,
+    PHONE: 0,
+    AADHAAR: 0,
+    PAN: 0,
+    CREDIT_CARD: 0,
+  };
 
+  /**
+   * @param {PiiType} type
+   * @param {string} value
+   * @returns {string}
+   */
   function getOrAssignPlaceholder(type, value) {
     const key = `${type}:${value}`;
     const existing = valueToPlaceholder.get(key);
@@ -213,8 +278,13 @@ export function maskRequestPayload(body, options = {}) {
     return candidate;
   }
 
+  /**
+   * @param {string} text
+   * @returns {string}
+   */
   function maskString(text) {
     if (typeof text !== 'string' || !text) return text;
+    /** @type {PiiMatch[]} */
     let matches;
     try {
       matches = detector(text);
@@ -243,13 +313,15 @@ export function maskRequestPayload(body, options = {}) {
       }
       result += text.slice(cursor, match.start);
       result += getOrAssignPlaceholder(match.type, match.value);
+      countsByType[match.type] = (countsByType[match.type] || 0) + 1;
       cursor = match.end;
     }
     result += text.slice(cursor);
     return result;
   }
 
-  const maskedMessages = body.messages.map((msg) => {
+  const maskedMessages = body.messages.map((/** @type {Record<string, any>} */ msg) => {
+    /** @type {Record<string, any>} */
     const nextMsg = {
       role: msg.role,
     };
@@ -259,7 +331,7 @@ export function maskRequestPayload(body, options = {}) {
     nextMsg.content =
       typeof msg.content === 'string'
         ? maskString(msg.content)
-        : msg.content.map((part) => ({
+        : msg.content.map((/** @type {{ type: string, text: string }} */ part) => ({
             type: 'text',
             text: maskString(part.text),
           }));
@@ -267,6 +339,7 @@ export function maskRequestPayload(body, options = {}) {
   });
 
   // Explicit top-level allowlist only (drops response_format, user, and any unknown fields)
+  /** @type {Record<string, any>} */
   const maskedBody = {
     model: body.model,
     messages: maskedMessages,
@@ -276,7 +349,7 @@ export function maskRequestPayload(body, options = {}) {
     maskedBody.stop =
       typeof body.stop === 'string'
         ? maskString(body.stop)
-        : body.stop.map((item) => maskString(item));
+        : body.stop.map((/** @type {string} */ item) => maskString(item));
   }
   if (body.temperature !== undefined) maskedBody.temperature = body.temperature;
   if (body.top_p !== undefined) maskedBody.top_p = body.top_p;
@@ -294,6 +367,10 @@ export function maskRequestPayload(body, options = {}) {
   if (body.seed !== undefined) maskedBody.seed = body.seed;
   if (body.stream !== undefined) maskedBody.stream = body.stream;
 
+  /**
+   * @param {Record<string, any>} responseBody
+   * @returns {Record<string, any>}
+   */
   function restoreResponse(responseBody) {
     if (!isPlainObject(responseBody)) return responseBody;
     if (!Array.isArray(responseBody.choices)) {
@@ -302,7 +379,7 @@ export function maskRequestPayload(body, options = {}) {
 
     return {
       ...responseBody,
-      choices: responseBody.choices.map((choice) => {
+      choices: responseBody.choices.map((/** @type {Record<string, any>} */ choice) => {
         if (!isPlainObject(choice) || !isPlainObject(choice.message)) {
           return choice;
         }
@@ -311,7 +388,7 @@ export function maskRequestPayload(body, options = {}) {
         if (typeof msg.content === 'string') {
           restoredContent = restoreText(msg.content, placeholderToValue);
         } else if (Array.isArray(msg.content)) {
-          restoredContent = msg.content.map((part) =>
+          restoredContent = msg.content.map((/** @type {Record<string, any>} */ part) =>
             isPlainObject(part) && part.type === 'text' && typeof part.text === 'string'
               ? { ...part, text: restoreText(part.text, placeholderToValue) }
               : part
@@ -328,10 +405,15 @@ export function maskRequestPayload(body, options = {}) {
     };
   }
 
+  const totalMasked = Object.values(countsByType).reduce((sum, count) => sum + count, 0);
+
   return {
     maskedBody,
     restoreText: (text) => restoreText(text, placeholderToValue),
     restoreResponse,
     placeholderCount: placeholderToValue.size,
+    countsByType,
+    totalMasked,
+    placeholders: Array.from(placeholderToValue.keys()),
   };
 }

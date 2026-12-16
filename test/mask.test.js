@@ -11,10 +11,18 @@ describe('maskRequestPayload & restoreResponse', () => {
       ],
     };
 
-    const { maskedBody, restoreResponse } = maskRequestPayload(req);
+    const { maskedBody, restoreResponse, countsByType, totalMasked } = maskRequestPayload(req);
 
     expect(maskedBody.messages[0].content).toBe('Help [EMAIL_1] with PAN [PAN_1].');
     expect(maskedBody.messages[1].content).toBe('Repeat: [EMAIL_1] and [PHONE_1].');
+    expect(countsByType).toEqual({
+      EMAIL: 2,
+      PHONE: 1,
+      AADHAAR: 0,
+      PAN: 1,
+      CREDIT_CARD: 0,
+    });
+    expect(totalMasked).toBe(4);
 
     const upstreamResp = {
       id: 'chatcmpl-1',
@@ -215,6 +223,7 @@ describe('maskRequestPayload & restoreResponse', () => {
     ];
 
     for (const bad of badCases) {
+      /** @type {unknown} */
       let caught = null;
       try {
         maskRequestPayload(bad);
@@ -222,12 +231,14 @@ describe('maskRequestPayload & restoreResponse', () => {
         caught = err;
       }
       expect(caught).toBeInstanceOf(MaskError);
-      expect(caught.statusCode).toBe(400);
-      expect(caught.message).not.toContain(secretEmail);
-      expect(caught.message).not.toContain('sensitive-leak');
+      const maskErr = /** @type {MaskError} */ (caught);
+      expect(maskErr.statusCode).toBe(400);
+      expect(maskErr.message).not.toContain(secretEmail);
+      expect(maskErr.message).not.toContain('sensitive-leak');
     }
 
     // Internal detector failure also fails closed with no raw value in error message
+    /** @type {unknown} */
     let internalErr = null;
     try {
       maskRequestPayload(
@@ -242,7 +253,8 @@ describe('maskRequestPayload & restoreResponse', () => {
       internalErr = err;
     }
     expect(internalErr).toBeInstanceOf(MaskError);
-    expect(internalErr.statusCode).toBe(500);
-    expect(internalErr.message).not.toContain(secretEmail);
+    const internalMaskErr = /** @type {MaskError} */ (internalErr);
+    expect(internalMaskErr.statusCode).toBe(500);
+    expect(internalMaskErr.message).not.toContain(secretEmail);
   });
 });

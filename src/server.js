@@ -471,7 +471,8 @@ export function createApp(options = {}) {
     if (
       req.originalUrl.includes('..') ||
       /%2e/i.test(req.originalUrl) ||
-      req.originalUrl.includes('\\')
+      req.originalUrl.includes('\\') ||
+      req.path.split('/').some((segment) => segment.startsWith('.'))
     ) {
       res.status(403).json({
         error: {
@@ -487,7 +488,7 @@ export function createApp(options = {}) {
   const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
   const indexHtmlPath = path.join(staticDir, 'index.html');
   if (fs.existsSync(indexHtmlPath)) {
-    app.use(express.static(staticDir));
+    app.use(express.static(staticDir, { dotfiles: 'deny' }));
     app.use((req, res, next) => {
       if (
         req.method !== 'GET' ||

@@ -724,16 +724,24 @@ describe('PII Shield HTTP server', () => {
       const postUnknown = await fetch(`${baseUrl}/playground-view`, { method: 'POST' });
       expect(postUnknown.status).toBe(404);
 
-      // Path traversal variants rejected with 403 and zero file contents leaked
+      // Path traversal and dotfile/dot-directory variants rejected with 403
+      fs.writeFileSync(path.join(tmpStaticDir, '.env'), 'FAKE_DOTENV_TOKEN=no_leak\n');
+      fs.mkdirSync(path.join(tmpStaticDir, '.git'));
+      fs.writeFileSync(path.join(tmpStaticDir, '.git', 'config'), '[core]\nrepositoryformatversion = 0\n');
+
       for (const badPath of [
         '/../package.json',
         '/%2e%2e/package.json',
         '/%2e%2e%2fpackage.json',
         '/assets/../package.json',
+        '/.env',
+        '/.git/config',
       ]) {
         const rawResp = await sendRawGet(badPath);
         expect(rawResp).toContain('HTTP/1.1 403 Forbidden');
         expect(rawResp).not.toContain('"pii-shield"');
+        expect(rawResp).not.toContain('FAKE_DOTENV_TOKEN');
+        expect(rawResp).not.toContain('repositoryformatversion');
       }
     } finally {
       await closeServer(server);

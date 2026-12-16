@@ -733,6 +733,8 @@ describe('PII Shield HTTP server', () => {
         '/../package.json',
         '/%2e%2e/package.json',
         '/%2e%2e%2fpackage.json',
+        '/%252e%252e/package.json',
+        '/%252e%252e%252fpackage.json',
         '/assets/../package.json',
         '/.env',
         '/.git/config',
@@ -743,6 +745,11 @@ describe('PII Shield HTTP server', () => {
         expect(rawResp).not.toContain('FAKE_DOTENV_TOKEN');
         expect(rawResp).not.toContain('repositoryformatversion');
       }
+
+      // Reject null bytes (400), malformed percent encoding (400), and > 2048-char URIs (414)
+      expect(await sendRawGet('/foo%00.js')).toContain('HTTP/1.1 400 Bad Request');
+      expect(await sendRawGet('/bad%ZZpath')).toContain('HTTP/1.1 400 Bad Request');
+      expect(await sendRawGet(`/${'a'.repeat(2100)}`)).toContain('HTTP/1.1 414 URI Too Long');
 
       // Symlinks pointing outside staticDir must be rejected with 403
       const outsideSecretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-outside-'));

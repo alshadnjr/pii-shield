@@ -25,10 +25,60 @@ const DEFAULT_UPSTREAM_URL = 'https://api.openai.com';
 const DEFAULT_MAX_BODY_SIZE = '1mb';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_MODEL = 'gpt-4o-mini';
+const MAX_REQUEST_URL_LENGTH = 2048;
 const DEFAULT_STATIC_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../web/dist'
 );
+
+/**
+ * Validates raw request URLs against oversized URIs, null bytes, malformed encodings,
+ * multi-encoded traversal sequences, and dot-prefixed segments.
+ * @param {string} rawUrl
+ * @returns {{ status: number, message: string } | null}
+ */
+function inspectRequestUrlSafety(rawUrl) {
+  if (rawUrl.length > MAX_REQUEST_URL_LENGTH) {
+    return { status: 414, message: 'Request URI exceeds allowed length.' };
+  }
+  if (rawUrl.includes('\0') || /%00/i.test(rawUrl)) {
+    return { status: 400, message: 'Invalid null byte in request URI.' };
+  }
+
+  let current = rawUrl;
+  for (let pass = 0; pass < 5; pass += 1) {
+    if (current.includes('..') || current.includes('\\') || /%2e/i.test(current)) {
+      return { status: 403, message: 'Forbidden path.' };
+    }
+    const pathOnly = current.split(/[?#]/)[0];
+    if (pathOnly.split('/').some((segment) => segment.startsWith('.'))) {
+      return { status: 403, message: 'Forbidden path.' };
+    }
+
+    let decoded;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return { status: 400, message: 'Malformed request URI encoding.' };
+    }
+    if (decoded.includes('\0')) {
+      return { status: 400, message: 'Invalid null byte in request URI.' };
+    }
+    if (decoded === current) {
+      break;
+    }
+    current = decoded;
+  }
+
+  if (current.includes('..') || current.includes('\\')) {
+    return { status: 403, message: 'Forbidden path.' };
+  }
+  const finalPath = current.split(/[?#]/)[0];
+  if (finalPath.split('/').some((segment) => segment.startsWith('.'))) {
+    return { status: 403, message: 'Forbidden path.' };
+  }
+  return null;
+}
 
 /**
  * Parses a numeric or unit byte limit (e.g. 1024, "512kb", "1mb").
@@ -468,15 +518,11 @@ export function createApp(options = {}) {
   });
 
   app.use((req, res, next) => {
-    if (
-      req.originalUrl.includes('..') ||
-      /%2e/i.test(req.originalUrl) ||
-      req.originalUrl.includes('\\') ||
-      req.path.split('/').some((segment) => segment.startsWith('.'))
-    ) {
-      res.status(403).json({
+    const uriIssue = inspectRequestUrlSafety(req.originalUrl);
+    if (uriIssue) {
+      res.status(uriIssue.status).json({
         error: {
-          message: 'Forbidden path.',
+          message: uriIssue.message,
           type: 'invalid_request_error',
         },
       });

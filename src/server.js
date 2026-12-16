@@ -24,6 +24,117 @@ const DEFAULT_UPSTREAM_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_MODEL = 'gpt-4o-mini';
 
 /**
+ * Parses a numeric or unit byte limit (e.g. 1024, "512kb", "1mb").
+ * @param {string | number} rawLimit
+ * @returns {number}
+ */
+export function parseByteLimit(rawLimit) {
+  if (typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0) {
+    return Math.floor(rawLimit);
+  }
+  if (typeof rawLimit === 'string') {
+    const match = /^\s*(\d+(?:\.\d+)?)\s*(b|kb|mb)?\s*$/i.exec(rawLimit);
+    if (match) {
+      const value = Number(match[1]);
+      const unit = (match[2] || 'b').toLowerCase();
+      const scale = unit === 'mb' ? 1024 * 1024 : unit === 'kb' ? 1024 : 1;
+      const bytes = Math.floor(value * scale);
+      if (Number.isFinite(bytes) && bytes > 0) {
+        return bytes;
+      }
+    }
+  }
+  throw new Error('MAX_BODY_SIZE must be a positive byte count or size string (e.g. "1mb").');
+}
+
+/**
+ * Streaming JSON parser that enforces maxBytes incrementally on each incoming chunk
+ * and aborts immediately when exceeded instead of draining or buffering the rest.
+ * @param {number} maxBytes
+ * @returns {import('express').RequestHandler}
+ */
+function createStreamingJsonParser(maxBytes) {
+  return (req, res, next) => {
+    const contentLengthHeader = req.headers['content-length'];
+    if (typeof contentLengthHeader === 'string') {
+      const declaredLength = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+        req.pause();
+        res.set('Connection', 'close');
+        res.once('finish', () => req.destroy());
+        next(new MaskError('Request body exceeds the maximum allowed size.', 413));
+        return;
+      }
+    }
+
+    /** @type {Buffer[]} */
+    let chunks = [];
+    let receivedBytes = 0;
+    let settled = false;
+
+    const cleanupListeners = () => {
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+      req.removeListener('aborted', onAborted);
+    };
+
+    /** @param {Buffer | string} chunk */
+    const onData = (chunk) => {
+      if (settled) return;
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      receivedBytes += buf.length;
+      if (receivedBytes > maxBytes) {
+        settled = true;
+        chunks = [];
+        cleanupListeners();
+        req.pause();
+        res.set('Connection', 'close');
+        res.once('finish', () => req.destroy());
+        next(new MaskError('Request body exceeds the maximum allowed size.', 413));
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      const rawText = Buffer.concat(chunks).toString('utf8');
+      chunks = [];
+      try {
+        req.body = JSON.parse(rawText);
+      } catch {
+        next(new MaskError('Invalid JSON request body.', 400));
+        return;
+      }
+      next();
+    };
+
+    const onError = () => {
+      if (settled) return;
+      settled = true;
+      chunks = [];
+      cleanupListeners();
+      next(new MaskError('Invalid request stream.', 400));
+    };
+
+    const onAborted = () => {
+      if (settled) return;
+      settled = true;
+      chunks = [];
+      cleanupListeners();
+    };
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+  };
+}
+
+/**
  * @param {unknown} value
  * @returns {value is Record<string, any>}
  */
@@ -205,7 +316,9 @@ export function createApp(options = {}) {
   const upstreamEndpoint = buildUpstreamChatCompletionsUrl(
     options.upstreamUrl || process.env.UPSTREAM_URL || DEFAULT_UPSTREAM_URL
   );
-  const maxBodySize = options.maxBodySize || process.env.MAX_BODY_SIZE || DEFAULT_MAX_BODY_SIZE;
+  const maxBodyBytes = parseByteLimit(
+    options.maxBodySize || process.env.MAX_BODY_SIZE || DEFAULT_MAX_BODY_SIZE
+  );
   const upstreamTimeoutMs =
     options.upstreamTimeoutMs ??
     (Number(process.env.UPSTREAM_TIMEOUT_MS) || DEFAULT_UPSTREAM_TIMEOUT_MS);
@@ -213,7 +326,7 @@ export function createApp(options = {}) {
 
   const app = express();
   app.disable('x-powered-by');
-  const jsonParser = express.json({ limit: maxBodySize });
+  const jsonParser = createStreamingJsonParser(maxBodyBytes);
 
   app.get('/health', (_req, res) => {
     res.status(200).json({
@@ -411,12 +524,12 @@ export function createApp(options = {}) {
 }
 
 /**
- * Starts the HTTP server bound to 127.0.0.1 by default.
- * @param {ServerAppOptions & { host?: string, port?: number }} [options]
+ * Starts the HTTP server bound strictly to 127.0.0.1 (never overridable by env vars).
+ * @param {ServerAppOptions & { port?: number }} [options]
  * @returns {import('node:http').Server}
  */
 export function startServer(options = {}) {
-  const host = options.host || process.env.HOST || DEFAULT_HOST;
+  const host = DEFAULT_HOST;
   const port = options.port ?? Number(process.env.PORT || DEFAULT_PORT);
   const app = createApp(options);
   return app.listen(port, host, () => {

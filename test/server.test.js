@@ -468,13 +468,70 @@ describe('PII Shield HTTP server', () => {
     }
   });
 
-  it('binds to 127.0.0.1 by default via startServer', async () => {
+  it('hardcodes host to 127.0.0.1 with no HOST env override to 0.0.0.0', async () => {
     expect(DEFAULT_HOST).toBe('127.0.0.1');
+    const prevHost = process.env.HOST;
+    process.env.HOST = '0.0.0.0';
     const server = startServer({ port: 0, upstreamUrl: upstreamBaseUrl });
     await new Promise((resolve) => server.once('listening', resolve));
     try {
       const addr = server.address();
       expect(addr && typeof addr === 'object' ? addr.address : null).toBe('127.0.0.1');
+    } finally {
+      if (prevHost === undefined) {
+        delete process.env.HOST;
+      } else {
+        process.env.HOST = prevHost;
+      }
+      await closeServer(server);
+    }
+  });
+
+  it('aborts chunked streaming requests once MAX_BODY_SIZE is exceeded without buffering full body', async () => {
+    const app = createApp({ upstreamUrl: upstreamBaseUrl, maxBodySize: 120 });
+    const server = http.createServer(app);
+    const baseUrl = await listenServer(server);
+
+    try {
+      /** @type {{ status: number | undefined, body: string }} */
+      const result = await new Promise((resolve) => {
+        const parsed = new URL(`${baseUrl}/api/preview`);
+        const req = http.request(
+          {
+            hostname: parsed.hostname,
+            port: parsed.port,
+            path: parsed.pathname,
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Transfer-Encoding': 'chunked',
+            },
+          },
+          (res) => {
+            /** @type {Buffer[]} */
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              req.destroy();
+              resolve({
+                status: res.statusCode,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          }
+        );
+
+        req.on('error', () => {
+          // Socket reset after 413 response while stream is still open is expected
+        });
+
+        // Write prefix + chunk exceeding 120 bytes, then intentionally keep stream open (never calling req.end())
+        req.write('{"prompt":"alice@example.com ');
+        req.write('x'.repeat(250));
+      });
+
+      expect(result.status).toBe(413);
+      expect(result.body).not.toContain('alice@example.com');
     } finally {
       await closeServer(server);
     }

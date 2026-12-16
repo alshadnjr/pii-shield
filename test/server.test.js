@@ -743,6 +743,21 @@ describe('PII Shield HTTP server', () => {
         expect(rawResp).not.toContain('FAKE_DOTENV_TOKEN');
         expect(rawResp).not.toContain('repositoryformatversion');
       }
+
+      // Symlinks pointing outside staticDir must be rejected with 403
+      const outsideSecretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-outside-'));
+      const outsideSecretFile = path.join(outsideSecretDir, 'outside-secret.txt');
+      fs.writeFileSync(outsideSecretFile, 'EXTERNAL_SYMLINK_LEAK');
+      fs.symlinkSync(outsideSecretFile, path.join(tmpStaticDir, 'escape-link.txt'));
+
+      try {
+        const symRes = await fetch(`${baseUrl}/escape-link.txt`);
+        expect(symRes.status).toBe(403);
+        const symText = await symRes.text();
+        expect(symText).not.toContain('EXTERNAL_SYMLINK_LEAK');
+      } finally {
+        fs.rmSync(outsideSecretDir, { recursive: true, force: true });
+      }
     } finally {
       await closeServer(server);
       fs.rmSync(tmpStaticDir, { recursive: true, force: true });

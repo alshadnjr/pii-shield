@@ -488,7 +488,69 @@ export function createApp(options = {}) {
   const staticDir = options.staticDir ?? DEFAULT_STATIC_DIR;
   const indexHtmlPath = path.join(staticDir, 'index.html');
   if (fs.existsSync(indexHtmlPath)) {
-    app.use(express.static(staticDir, { dotfiles: 'deny' }));
+    const resolvedStaticDir = fs.realpathSync(staticDir);
+    const resolvedIndexHtml = fs.realpathSync(indexHtmlPath);
+
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      const relativeUrlPath = req.path.replace(/^\/+/, '');
+      if (relativeUrlPath) {
+        const candidatePath = path.resolve(resolvedStaticDir, relativeUrlPath);
+        const insideLogicalRoot =
+          candidatePath === resolvedStaticDir ||
+          candidatePath.startsWith(`${resolvedStaticDir}${path.sep}`);
+        if (!insideLogicalRoot) {
+          res.status(403).json({
+            error: {
+              message: 'Forbidden path.',
+              type: 'invalid_request_error',
+            },
+          });
+          return;
+        }
+
+        let hasEntry = false;
+        try {
+          fs.lstatSync(candidatePath);
+          hasEntry = true;
+        } catch {
+          // Non-existent static path proceeds cleanly to SPA fallback check
+        }
+
+        if (hasEntry) {
+          let realTarget;
+          try {
+            realTarget = fs.realpathSync(candidatePath);
+          } catch {
+            res.status(403).json({
+              error: {
+                message: 'Forbidden path.',
+                type: 'invalid_request_error',
+              },
+            });
+            return;
+          }
+          const insideRealRoot =
+            realTarget === resolvedStaticDir ||
+            realTarget.startsWith(`${resolvedStaticDir}${path.sep}`);
+          if (!insideRealRoot) {
+            res.status(403).json({
+              error: {
+                message: 'Forbidden path.',
+                type: 'invalid_request_error',
+              },
+            });
+            return;
+          }
+        }
+      }
+      next();
+    });
+
+    app.use(express.static(resolvedStaticDir, { dotfiles: 'deny' }));
     app.use((req, res, next) => {
       if (
         req.method !== 'GET' ||
@@ -501,7 +563,16 @@ export function createApp(options = {}) {
         next();
         return;
       }
-      res.sendFile(indexHtmlPath);
+      if (!resolvedIndexHtml.startsWith(`${resolvedStaticDir}${path.sep}`)) {
+        res.status(403).json({
+          error: {
+            message: 'Forbidden path.',
+            type: 'invalid_request_error',
+          },
+        });
+        return;
+      }
+      res.sendFile(resolvedIndexHtml);
     });
   }
 

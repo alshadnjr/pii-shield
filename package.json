@@ -1,0 +1,22 @@
+{
+  "name": "pii-shield",
+  "version": "0.1.0",
+  "description": "Privacy proxy that detects and masks personal data before prompts reach AI models.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.12"
+  }
+}

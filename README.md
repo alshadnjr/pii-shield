@@ -294,10 +294,10 @@ Forwards allowlisted non-streaming OpenAI Chat Completions requests to `UPSTREAM
 | Property | How It Is Enforced | Test Proving It |
 | --- | --- | --- |
 | **Loopback-only binding** | `startServer` hardcodes `DEFAULT_HOST = '127.0.0.1'` and ignores `HOST` env vars | `hardcodes host to 127.0.0.1 with no HOST env override to 0.0.0.0` ([`test/server.test.js`](test/server.test.js#L475-L492)) |
-| **No CORS headers** | No `Access-Control-*` headers emitted on API, preflight `OPTIONS`, or static responses | `POST /api/preview masks offline with zero upstream calls, no CORS, no API key, and no logs` & `serves production static files same-origin...` ([`test/server.test.js`](test/server.test.js#L544-L716)) |
+| **No CORS headers** | No `Access-Control-*` headers emitted on API, preflight `OPTIONS`, or static responses | `POST /api/preview...` & `serves static / and non-/api GET SPA fallback same-origin with no CORS headers` ([`test/server.test.js`](test/server.test.js#L544-L730)) |
 | **No body or secret logging** | Central error handler returns generic messages; request/upstream bodies & `Authorization` excluded from `console` and responses | `masks all PII...`, `rejects bad JSON...`, `never follows upstream redirects...`, `POST /api/preview...` ([`test/server.test.js`](test/server.test.js#L166-L674)) |
 | **Streaming body size limit** | `createStreamingJsonParser` enforces `MAX_BODY_SIZE` on `content-length` and per chunk, destroying the socket on overflow without buffering | `aborts chunked streaming requests once MAX_BODY_SIZE is exceeded without buffering full body` ([`test/server.test.js`](test/server.test.js#L494-L542)) |
-| **Hardened static server** | `inspectRequestUrlSafety` blocks `>2048`-char URIs (`414`), `%00`/bad encodings (`400`), traversal & dot-segments (`403`); `express.static(..., { dotfiles: 'deny' })` + `fs.realpathSync` containment blocks escaping symlinks (`403`) | `serves production static files same-origin with no CORS, blocks path traversal, and falls back only for non-/api GET routes` ([`test/server.test.js`](test/server.test.js#L676-L772)) |
+| **Hardened static server** | `inspectRequestUrlSafety` blocks `>2048`-char URIs (`414`), `%00`/bad encodings (`400`), traversal & dot-segments (`403`); `express.static(..., { dotfiles: 'deny' })` + `fs.realpathSync` containment blocks escaping symlinks (`403`) | Individual focused static-server tests covering SPA fallback, `404` isolation, traversal, dotfiles, `%00`/length, and escaping symlinks ([`test/server.test.js`](test/server.test.js#L714-L803)) |
 | **No upstream calls from `/api/preview`** | Handler runs `maskRequestPayload` + local synthetic restorer directly in memory without invoking `fetchImpl` | `POST /api/preview masks offline with zero upstream calls, no CORS, no API key, and no logs` ([`test/server.test.js`](test/server.test.js#L544-L674)) |
 
 ## Limitations
@@ -338,7 +338,7 @@ Forwards allowlisted non-streaming OpenAI Chat Completions requests to `UPSTREAM
 ```bash
 npm run lint       # ESLint across src/, scripts/, test/, e2e/, and web/src/
 npm run typecheck  # Strict JS/JSDoc checks via tsc --checkJs (root + web)
-npm test           # Vitest suite (29 tests across detectors, masking, and server)
+npm test           # Vitest suite (34 tests across detectors, masking, and server)
 npm run build      # Node syntax check + Vite production bundle in web/dist/
 ```
 

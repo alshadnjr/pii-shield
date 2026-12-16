@@ -2,6 +2,12 @@
 
 Local OpenAI-compatible privacy proxy that detects and masks personal identifiers in chat completion prompts before forwarding requests upstream, then restores the original values in the model's reply.
 
+## Playground Preview
+
+The local React + Vite playground sends sample or synthetic prompts to `POST /api/preview` on `127.0.0.1` without calling any upstream model, needing an API key, logging bodies, or using external network requests, fonts, CDNs, or `localStorage`.
+
+![PII Shield local playground screenshot](docs/playground-preview.png)
+
 ## Demo (No API Key Needed)
 
 Run `npm run demo` after installing dependencies to see PII Shield mask fake data against an offline mock upstream and restore the reply:
@@ -32,7 +38,7 @@ When an application sends prompts directly to an external LLM API, sensitive use
       │  POST /v1/chat/completions            │                                       │
       │  {"messages":[{"content":"..."}]}     │                                       │
       ├──────────────────────────────────────>│                                       │
-      │                                       ├─ 1. Check Content-Type & JSON body    │
+      │                                       ├─ 1. Check Content-Type & stream limit │
       │                                       ├─ 2. Validate allowlist & types        │
       │                                       │     (fail closed 400 on stream/tools) │
       │                                       ├─ 3. Detect & mask PII in memory Map   │
@@ -55,7 +61,7 @@ When an application sends prompts directly to an external LLM API, sensitive use
 
 ## Quick Start
 
-Requires Node.js 20 or newer.
+Requires Node.js 20 or newer (CI pins Node `22.24.0`; Vite 8 requires Node `>=20.19.0` or `>=22.12.0`).
 
 ```bash
 git clone https://github.com/alshadnjr/pii-shield.git
@@ -71,10 +77,41 @@ Check that the proxy is listening on localhost:
 curl -s http://127.0.0.1:3000/health
 ```
 
-Run the unit and integration test suite:
+### Running the Local Playground (`127.0.0.1` Only)
+
+Same-origin production mode (recommended):
 
 ```bash
+npm run build
+npm start
+```
+
+Then open `http://127.0.0.1:3000`. The Express server serves `web/dist` same-origin with no CORS headers and handles `POST /api/preview` offline on `127.0.0.1`.
+
+Vite development mode (two terminals):
+
+```bash
+# Terminal 1: API & static server on 127.0.0.1:3000
+npm start
+
+# Terminal 2: Vite dev server on 127.0.0.1:5173 (proxies /api strictly to 127.0.0.1:3000)
+npm --workspace=web run dev
+```
+
+### Running Tests, Checks & Playwright E2E
+
+```bash
+npm run lint
+npm run typecheck
 npm test
+npm run build
+```
+
+Playwright end-to-end checks require installing Chromium once (not run in CI):
+
+```bash
+npx playwright install chromium
+npm run e2e
 ```
 
 ## Example Request (Fake Data Only)
@@ -114,12 +151,11 @@ When the model replies with those placeholders (`[EMAIL_1]`, `[PHONE_1]`, `[PAN_
 
 ## Configuration
 
-See [`.env.example`](.env.example):
+See [`.env.example`](.env.example). The bind host is hardcoded strictly to `127.0.0.1` and cannot be overridden via environment variables.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` | Host interface the Express server binds to |
-| `PORT` | `3000` | Port the proxy listens on |
+| `PORT` | `3000` | Port the proxy listens on (always bound to `127.0.0.1`) |
 | `UPSTREAM_URL` | `https://api.openai.com` | Base URL for the OpenAI-compatible upstream API |
 | `MAX_BODY_SIZE` | `1mb` | Maximum accepted JSON request body size |
 | `UPSTREAM_TIMEOUT_MS` | `30000` | Timeout in milliseconds for upstream requests |
@@ -142,16 +178,36 @@ Overlap resolution selects the longest match first, with email winning over numb
 - **Collision-safe placeholders:** Before masking, existing tokens matching `\[[A-Za-z0-9_-]+\]` in the prompt are reserved so generated placeholders never collide with user text.
 - **Single-pass restoration:** `restoreText` replaces placeholders in one regex pass so restored values are never re-processed, and unknown placeholders stay unchanged.
 - **Strict request allowlist and fail-closed validation:** Only `model`, `messages` (`system`, `developer`, `user`, `assistant`, optional string `name`, string content or `text` parts), `stop`, `temperature`, `top_p`, `n`, `max_tokens`, `max_completion_tokens`, `presence_penalty`, `frequency_penalty`, `seed`, and `stream: false` are forwarded. Unlisted fields (such as `response_format`, `user`, or custom metadata) are dropped. Non-JSON content types, bad JSON, streaming (`stream: true`), tool/function calls, image parts, and masking errors fail closed with zero upstream calls.
-- **Isolated upstream requests:** Upstream URL is constructed solely from `UPSTREAM_URL` (never from request headers, query params, or paths), HTTP redirects are not followed (`redirect: 'manual'`), and upstream headers are built from scratch with `Content-Type` and `Authorization` only.
+- **Streaming body size enforcement & traversal checks:** Requests exceeding `MAX_BODY_SIZE` are aborted incrementally while streaming (`413`) without buffering the rest of the payload. Static file serving rejects `..` / `%2e` traversal paths (`403`) and adds zero CORS headers (`Access-Control-*`).
+- **Isolated upstream requests:** Upstream URL is constructed solely from `UPSTREAM_URL` (never from request headers, query params, or paths), HTTP redirects are not followed (`redirect: 'manual'`), and upstream headers are built from scratch with `Content-Type` and `Authorization` only. `POST /api/preview` makes zero upstream calls and requires no API key.
 - **Allowlisted responses and silent error handling:** Upstream responses are filtered to `id`, `object`, `created`, `model`, `choices`, and numeric `usage` fields; placeholders are restored in `choices[].message.content` (and `refusal` if present) and unlisted fields are dropped. Error responses never log or echo raw request bodies, upstream error bodies, or `Authorization` headers.
-- **Localhost binding:** Binds to `127.0.0.1` by default.
+- **Hardcoded localhost binding:** Always binds strictly to `127.0.0.1` (`HOST` environment overrides are ignored).
+
+## Comparison With Existing PII Masking Tools
+
+*Last checked: 2026-12-16 against official repositories and vendor documentation. Claims not directly confirmed from primary sources in this session are marked `unverified` (see [`REPORT.md`](REPORT.md)).*
+
+| Tool | Runtime & License | Detection Method | Names & Addresses | Reversible Restoration | Built-in OpenAI `/v1/chat/completions` Proxy | Hosting / Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Microsoft Presidio** (`microsoft/presidio`) | Python, MIT | Hybrid NER (`spaCy` / transformers), regex, checksums, context words | Names via `PERSON` NER; built-in street address coverage `unverified` | Yes (`presidio-anonymizer` decrypt / deanonymize operators) | No (provides Python SDK & separate analyzer/anonymizer REST apps) | Self-hosted, free |
+| **Protect AI LLM Guard** (`protectai/llm-guard`) | Python, MIT | NER (`Presidio` / `spaCy` / transformers) + regex (`Anonymize`) | Detects person names; street address support `unverified` | Yes (`Anonymize` + `Vault` + `Deanonymize` output scanner) | Exposes `/analyze/*` & `/scan/*` API via `llm_guard_api`; drop-in OpenAI proxy `unverified` | Self-hosted, free |
+| **Google Cloud Sensitive Data Protection** | Managed cloud API (proprietary) | Cloud DLP `infoTypes` (200+ ML/regex/checksum detectors) | Yes (`PERSON_NAME`, `STREET_ADDRESS`) | Yes (cryptographic tokenization & FPE via Cloud KMS) | No (content & storage de-identification API) | Managed GCP, pay-as-you-go (`~$3.00/GB` inspect, `~$2.00/GB` transform; exact current free-tier thresholds beyond summary `unverified`) |
+| **scrubadub** (`LeapBeyond/scrubadub`) | Python, Apache-2.0 | Modular detectors (regex, `python-phonenumbers`, optional NER) | Yes (`Names` via optional NLP plugins; `Addresses`/postal codes US, GB, CA) | No built-in restore (`scrubadub.clean` is one-way) | No (Python library only) | Self-hosted, free |
+| **PII Shield** (`alshadnjr/pii-shield`) | Node.js 20+ (`web/` in React+Vite), MIT | Deterministic regex + checksums (Verhoeff, Luhn), 5 entity types | No (free-text names and addresses pass through unmasked) | Yes (single-pass per-request in-memory `Map`) | Yes (`POST /v1/chat/completions` + offline `/api/preview`) | Self-hosted localhost (`127.0.0.1`), free (learning prototype, unaudited) |
 
 ## Limitations
 
-- **Names and addresses are not detected:** Free-text person names, street addresses, or unstructured context cannot be matched by regex/checksum rules and will pass through unmasked.
+- **Five deterministic entity types only; names and addresses are not detected:** Only emails, phone numbers, Aadhaar, PAN, and credit cards are supported. Free-text person names, street addresses, or unstructured context pass through unmasked.
 - **Mistyped or obfuscated values can pass through:** Numbers that fail Verhoeff (Aadhaar) or Luhn (credit cards) checksums, spaced-out text like `a l i c e @ ...`, or non-standard formats will not be masked.
 - **Unsupported OpenAI features:** Streaming (`stream: true`), tool/function calling, audio/image content parts, and `response_format` schemas are rejected or dropped rather than forwarded.
 - **Not security-audited:** This is a learning project and has not undergone a formal third-party security audit.
+
+## Roadmap
+
+- Optional local NER sidecar/plugin for detecting person names and street addresses without external API calls.
+- Bounded lookbehind stream buffer to support SSE `stream: true` responses safely.
+- User-configurable custom regex patterns loaded from a local JSON policy file (no PII logging).
+- Automated CI browser verification once self-hosted or cached browser runner setup is standardized.
 
 ## License
 

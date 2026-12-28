@@ -673,7 +673,12 @@ describe('PII Shield HTTP server', () => {
     }
   });
 
-  it('serves production static files same-origin with no CORS, blocks path traversal, and falls back only for non-/api GET routes', async () => {
+  /**
+   * Starts an ephemeral HTTP server backed by an isolated os.tmpdir() static directory
+   * and guarantees server + temp directory cleanup after each test case.
+   * @param {(ctx: { baseUrl: string, tmpStaticDir: string, sendRawGet: (rawPath: string) => Promise<string> }) => Promise<void>} fn
+   */
+  async function withStaticFixtureServer(fn) {
     const tmpStaticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-static-'));
     fs.writeFileSync(path.join(tmpStaticDir, 'index.html'), '<!doctype html><title>PII Shield</title>');
     const app = createApp({ upstreamUrl: upstreamBaseUrl, staticDir: tmpStaticDir });
@@ -699,6 +704,15 @@ describe('PII Shield HTTP server', () => {
       });
 
     try {
+      await fn({ baseUrl, tmpStaticDir, sendRawGet });
+    } finally {
+      await closeServer(server);
+      fs.rmSync(tmpStaticDir, { recursive: true, force: true });
+    }
+  }
+
+  it('serves static / and non-/api GET SPA fallback same-origin with no CORS headers', async () => {
+    await withStaticFixtureServer(async ({ baseUrl }) => {
       const homeRes = await fetch(`${baseUrl}/`, {
         headers: { Origin: 'https://evil.example' },
       });
@@ -706,29 +720,29 @@ describe('PII Shield HTTP server', () => {
       expect(homeRes.headers.get('access-control-allow-origin')).toBeNull();
       expect(await homeRes.text()).toContain('<title>PII Shield</title>');
 
-      // Non-API GET falls back to index.html
       const spaRes = await fetch(`${baseUrl}/playground-view`, {
         headers: { Origin: 'https://evil.example' },
       });
       expect(spaRes.status).toBe(200);
       expect(spaRes.headers.get('access-control-allow-origin')).toBeNull();
       expect(await spaRes.text()).toContain('<title>PII Shield</title>');
+    });
+  });
 
-      // Unknown /api GET returns JSON 404 (never index.html)
+  it('returns JSON 404 for unknown /api/* GET routes and non-GET routes without SPA fallback', async () => {
+    await withStaticFixtureServer(async ({ baseUrl }) => {
       const missingApi = await fetch(`${baseUrl}/api/does-not-exist`);
       expect(missingApi.status).toBe(404);
       const errJson = await missingApi.json();
       expect(errJson.error?.message).toBe('Route not found.');
 
-      // Non-GET unknown route does not fall back to index.html
       const postUnknown = await fetch(`${baseUrl}/playground-view`, { method: 'POST' });
       expect(postUnknown.status).toBe(404);
+    });
+  });
 
-      // Path traversal and dotfile/dot-directory variants rejected with 403
-      fs.writeFileSync(path.join(tmpStaticDir, '.env'), 'FAKE_DOTENV_TOKEN=no_leak\n');
-      fs.mkdirSync(path.join(tmpStaticDir, '.git'));
-      fs.writeFileSync(path.join(tmpStaticDir, '.git', 'config'), '[core]\nrepositoryformatversion = 0\n');
-
+  it('rejects single- and double-encoded path traversal attempts with 403 Forbidden', async () => {
+    await withStaticFixtureServer(async ({ sendRawGet }) => {
       for (const badPath of [
         '/../package.json',
         '/%2e%2e/package.json',
@@ -736,22 +750,42 @@ describe('PII Shield HTTP server', () => {
         '/%252e%252e/package.json',
         '/%252e%252e%252fpackage.json',
         '/assets/../package.json',
-        '/.env',
-        '/.git/config',
       ]) {
         const rawResp = await sendRawGet(badPath);
         expect(rawResp).toContain('HTTP/1.1 403 Forbidden');
         expect(rawResp).not.toContain('"pii-shield"');
+      }
+    });
+  });
+
+  it('rejects dotfiles and dot-directories (/.env, /.git/config) with 403 Forbidden', async () => {
+    await withStaticFixtureServer(async ({ tmpStaticDir, sendRawGet }) => {
+      fs.writeFileSync(path.join(tmpStaticDir, '.env'), 'FAKE_DOTENV_TOKEN=no_leak\n');
+      fs.mkdirSync(path.join(tmpStaticDir, '.git'));
+      fs.writeFileSync(
+        path.join(tmpStaticDir, '.git', 'config'),
+        '[core]\nrepositoryformatversion = 0\n'
+      );
+
+      for (const dotPath of ['/.env', '/.git/config']) {
+        const rawResp = await sendRawGet(dotPath);
+        expect(rawResp).toContain('HTTP/1.1 403 Forbidden');
         expect(rawResp).not.toContain('FAKE_DOTENV_TOKEN');
         expect(rawResp).not.toContain('repositoryformatversion');
       }
+    });
+  });
 
-      // Reject null bytes (400), malformed percent encoding (400), and > 2048-char URIs (414)
+  it('rejects null bytes (400), malformed percent encodings (400), and URIs over 2048 chars (414)', async () => {
+    await withStaticFixtureServer(async ({ sendRawGet }) => {
       expect(await sendRawGet('/foo%00.js')).toContain('HTTP/1.1 400 Bad Request');
       expect(await sendRawGet('/bad%ZZpath')).toContain('HTTP/1.1 400 Bad Request');
       expect(await sendRawGet(`/${'a'.repeat(2100)}`)).toContain('HTTP/1.1 414 URI Too Long');
+    });
+  });
 
-      // Symlinks pointing outside staticDir must be rejected with 403
+  it('rejects symlinks pointing outside staticDir with 403 Forbidden', async () => {
+    await withStaticFixtureServer(async ({ baseUrl, tmpStaticDir }) => {
       const outsideSecretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pii-shield-outside-'));
       const outsideSecretFile = path.join(outsideSecretDir, 'outside-secret.txt');
       fs.writeFileSync(outsideSecretFile, 'EXTERNAL_SYMLINK_LEAK');
@@ -765,9 +799,6 @@ describe('PII Shield HTTP server', () => {
       } finally {
         fs.rmSync(outsideSecretDir, { recursive: true, force: true });
       }
-    } finally {
-      await closeServer(server);
-      fs.rmSync(tmpStaticDir, { recursive: true, force: true });
-    }
+    });
   });
 });

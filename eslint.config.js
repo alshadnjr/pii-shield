@@ -10,6 +10,7 @@ export default [
       '.agents/**',
       'coverage/**',
       'web/dist/**',
+      'web/dist-demo/**',
       'test-results/**',
       'playwright-report/**',
     ],

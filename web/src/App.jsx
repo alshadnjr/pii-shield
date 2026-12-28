@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FileText,
   Info,
@@ -8,8 +8,10 @@ import {
   Trash,
   WarningCircle,
 } from '@phosphor-icons/react';
+import { IS_DEMO, inspectPrompt, loadSettings } from './api.js';
 import { InspectionResults } from './components/InspectionResults.jsx';
 import { PrivacyNoticeDialog } from './components/PrivacyNoticeDialog.jsx';
+import { TypeSwitches } from './components/TypeSwitches.jsx';
 import { SAMPLE_FAKE_PROMPT } from './data/samplePrompts.js';
 
 /**
@@ -36,8 +38,20 @@ export function App() {
   const [status, setStatus] = useState(/** @type {PreviewStatus} */ ('empty'));
   const [errorMessage, setErrorMessage] = useState('');
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [settings, setSettings] = useState(/** @type {import('./api.js').Settings | null} */ (null));
+  const [disabledTypes, setDisabledTypes] = useState(/** @type {string[] | undefined} */ (undefined));
   // Counts edits and inspections, so a slow answer for older text is ignored
   const inspectionId = useRef(0);
+
+  useEffect(() => {
+    loadSettings().then(
+      (loaded) => {
+        setSettings(loaded);
+        setDisabledTypes(loaded.disabledTypes);
+      },
+      () => setErrorMessage('Could not load the settings of the local server.')
+    );
+  }, []);
 
   /**
    * @param {string} textToInspect
@@ -55,29 +69,13 @@ export function App() {
     setStatus('loading');
 
     try {
-      const response = await fetch('/api/preview', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: textToInspect }),
-      });
-
-      const payload = await response.json().catch(() => null);
+      const payload = await inspectPrompt(textToInspect, disabledTypes);
       if (id !== inspectionId.current) return;
-      if (!response.ok) {
-        const serverMessage =
-          payload && typeof payload === 'object' && payload.error?.message
-            ? String(payload.error.message)
-            : 'Preview inspection failed.';
-        setErrorMessage(serverMessage);
-        setStatus(result ? 'ready' : 'error');
-        return;
-      }
-
-      setResult(/** @type {PreviewResponseData} */ (payload));
+      setResult(payload);
       setStatus('ready');
-    } catch {
+    } catch (error) {
       if (id !== inspectionId.current) return;
-      setErrorMessage('Could not reach the local preview server on 127.0.0.1.');
+      setErrorMessage(error instanceof Error ? error.message : 'Preview inspection failed.');
       setStatus(result ? 'ready' : 'error');
     }
   }
@@ -88,15 +86,25 @@ export function App() {
     void runInspection(prompt);
   }
 
-  /** @param {string} text */
-  function handleEdit(text) {
-    setPrompt(text);
+  /** Hides the old result, because it does not describe the new text or settings. */
+  function clearOldResult() {
     if (status === 'empty' || status === 'stale') return;
-    // The old result does not describe the new text
     inspectionId.current += 1;
     setResult(null);
     setErrorMessage('');
     setStatus(result || status === 'loading' ? 'stale' : 'empty');
+  }
+
+  /** @param {string} text */
+  function handleEdit(text) {
+    setPrompt(text);
+    clearOldResult();
+  }
+
+  /** @param {string[]} types */
+  function handleTypesChange(types) {
+    setDisabledTypes(types);
+    clearOldResult();
   }
 
   function handleLoadSample() {
@@ -129,7 +137,7 @@ export function App() {
               <ShieldCheck size={20} weight="bold" />
             </span>
             <h1 className="brand-title">PII Shield</h1>
-            <span className="brand-tag">Local Playground</span>
+            <span className="brand-tag">{IS_DEMO ? 'Live Demo' : 'Local Playground'}</span>
           </div>
 
           <div className="topbar-actions">
@@ -200,6 +208,14 @@ export function App() {
             </div>
             <span className="char-counter">{prompt.length} chars</span>
           </div>
+
+          {settings ? (
+            <TypeSwitches
+              settings={settings}
+              disabledTypes={disabledTypes ?? []}
+              onChange={handleTypesChange}
+            />
+          ) : null}
         </form>
 
         <div aria-live="polite" className="results-region">
@@ -210,7 +226,11 @@ export function App() {
             </div>
           ) : null}
 
-          <InspectionResults status={status} data={result} />
+          <InspectionResults
+            status={status}
+            data={result}
+            findsNames={settings?.findsNames ?? false}
+          />
         </div>
       </main>
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { X } from '@phosphor-icons/react';
+import { IS_DEMO } from '../api.js';
 
 /**
  * Accessible dialog summarizing draft privacy and usage terms for the localhost playground.
@@ -81,15 +82,22 @@ export function PrivacyNoticeDialog({ isOpen, onClose }) {
           <p className="modal-note">
             Draft notice for this open-source learning prototype. Use fake or synthetic text only.
           </p>
+          {IS_DEMO ? (
+            <p>
+              This public demo runs only inside your browser. The text you type is never sent
+              anywhere. GitHub hosts the page and can see normal visit data, such as your IP address.
+            </p>
+          ) : (
           <p>
             When you click Inspect &amp; Mask, this page sends a same-origin request to{' '}
             <code>POST /api/preview</code> on localhost (<code>127.0.0.1</code>). The server
             reuses the masking engine in memory for that single request, never forwards prompts to
-            any upstream AI provider, and discards the mapping immediately after returning JSON.
+            any upstream AI provider, and discards the mapping immediately after returning JSON. If you set <code>NAME_MODEL</code>, a model on this computer also reads the text to find names and addresses.
           </p>
+          )}
           <p>
             No request bodies, masked values, or logs are written to disk or databases. This
-            playground sets no cookies, makes zero external network calls, and does not use{' '}
+            playground sets no cookies, calls no other site, and does not use{' '}
             <code>localStorage</code> or analytics.
           </p>
           <p>

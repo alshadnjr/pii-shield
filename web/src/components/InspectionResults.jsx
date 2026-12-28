@@ -17,9 +17,9 @@ const TYPE_ORDER = ['EMAIL', 'PHONE', 'AADHAAR', 'PAN', 'CREDIT_CARD'];
 
 /**
  * Renders the counts summary, original vs upstream diff panes, and simulated reply panel.
- * @param {{ status: 'empty' | 'stale' | 'loading' | 'ready' | 'error', data: PreviewResponseData | null }} props
+ * @param {{ status: 'empty' | 'stale' | 'loading' | 'ready' | 'error', data: PreviewResponseData | null, findsNames: boolean }} props
  */
-export function InspectionResults({ status, data }) {
+export function InspectionResults({ status, data, findsNames }) {
   if (status === 'loading') {
     return (
       <section className="results-region" aria-busy="true" aria-label="Masking in progress">
@@ -59,11 +59,11 @@ export function InspectionResults({ status, data }) {
     return (
       <section className="empty-state" aria-label="Inspection preview placeholder">
         <h2 className="empty-title">
-          {status === 'stale' ? 'Text changed' : 'No prompt inspected yet'}
+          {status === 'stale' ? 'Text or settings changed' : 'No prompt inspected yet'}
         </h2>
         <p className="empty-copy">
           {status === 'stale'
-            ? 'Select Inspect & Mask to check the new text.'
+            ? 'Select Inspect & Mask to check again.'
             : 'Enter sample text above or select Load sample data to preview detected tokens, the sanitized payload, and local round-trip restoration without calling any external model.'}
         </p>
       </section>
@@ -81,8 +81,11 @@ export function InspectionResults({ status, data }) {
         <WarningCircle size={18} aria-hidden="true" />
         <span>
           {data.totalMasked === 0 ? <strong>Nothing was masked. </strong> : null}
-          Some private data may be missed. Names and addresses are never masked. Read the text under
-          &quot;What the model receives&quot; before you trust it.
+          Some private data may be missed. {' '}
+          {findsNames
+            ? 'The local model can overlook names and addresses.'
+            : 'Names and addresses are not masked.'}{' '}
+          Read the text under &quot;What the model receives&quot; before you trust it.
         </span>
       </p>
 

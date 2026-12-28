@@ -41,13 +41,14 @@ When an application sends user prompts directly to third-party LLM APIs, persona
 
 ## Features
 
-- **OpenAI-compatible proxy (`POST /v1/chat/completions`):** Drop-in local base URL target for non-streaming chat completion requests with request masking and response restoration (`src/server.js`, `src/mask.js`).
+- **OpenAI-compatible proxy (`POST /v1/chat/completions`):** Local base URL for chat completion requests, streaming or not, with request masking and response restoration (`src/server.js`, `src/stream.js`, `src/mask.js`). `GET /v1/models` lists the upstream models.
+- **Optional names and addresses:** A small model on your own computer can find person names and addresses before anything is sent (`src/names.js`).
 - **Pattern and checksum detectors:** Detects emails, India/international phones, Aadhaar numbers (Verhoeff), Indian PANs, credit cards (Luhn), UPI ids, and labelled identifiers such as passport or bank account numbers (`src/detectors/`).
 - **Copy-paste safe:** Special spaces and dashes, invisible characters, digits of other scripts, and JSON/URL/HTML escapes are read as plain characters before detection (`src/detectors/normalize.js`).
 - **Collision-safe placeholders:** Existing bracketed tokens matching `\[[A-Za-z0-9_-]+\]` in caller text are reserved before generating `[TYPE_N]` placeholders so values never collide on restore (`src/mask.js`).
 - **Tolerant restore:** Small spelling changes by the model (`EMAIL_1`, `[email_1]`, `[EMAIL 1]`, `\[EMAIL\_1\]`) are still restored, and a short system note tells the model what placeholders are.
 - **Strict request and response allowlists:** Forwards only validated allowlisted fields, drops unlisted fields (such as `user` and `metadata`) and names them in the `X-PII-Shield-Dropped-Fields` response header, and filters upstream responses before restoring (`src/mask.js`, `src/server.js`).
-- **Fail-closed stream and schema checks:** Rejects non-JSON `Content-Type`, malformed JSON, `stream: true`, tool calls, non-text content parts, and oversized payloads via incremental streaming abort (`MAX_BODY_SIZE`).
+- **Fail-closed schema checks:** Rejects non-JSON `Content-Type`, malformed JSON, tool calls, non-text content parts, and oversized payloads via incremental streaming abort (`MAX_BODY_SIZE`).
 - **Self-hosted local playground (`web/`):** React + Vite interface backed by offline `POST /api/preview` with bundled `@fontsource` fonts and `@phosphor-icons/react` icons, Light/Dark themes, and zero external requests or `localStorage`.
 
 ## How It Works
@@ -84,8 +85,26 @@ Overlapping matches become one match that covers all of them (`src/detectors/ind
 | `GSTIN`, `IFSC`, `SSN`, `DRIVING_LICENCE`, `IP_ADDRESS` | `[GSTIN_1]`, ... | Fixed format (`src/detectors/labelled.js`) | The format alone is enough. Loopback addresses are skipped. |
 | `BANK_ACCOUNT`, `PASSPORT`, `VOTER_ID`, `DATE_OF_BIRTH` | `[PASSPORT_1]`, ... | Label + format (`src/detectors/labelled.js`) | **Found only after a label**, for example `passport A1234567` or `DOB: 12/05/1990`. |
 | `SECRET` | `[SECRET_1]` | Key prefixes and labels (`src/detectors/labelled.js`) | API keys (`sk-`, `ghp_`, `AKIA`, ...), private keys, and values after `password:`, `api_key=`, `cvv`, and similar. |
+| `PERSON_NAME`, `ADDRESS` | `[PERSON_NAME_1]`, ... | Local AI model (`src/names.js`) | **Off by default.** See [Names and Addresses](#names-and-addresses). |
 
 One value gets one placeholder, however it is written: `+91 98765 43210` and `9876543210` both become `[PHONE_1]`. The restored reply uses the first spelling from the request.
+
+### Switch Types Off
+
+Set `DISABLED_TYPES` to the types you do not want masked, for example `DISABLED_TYPES=PHONE,IP_ADDRESS`, and restart. A wrong type name stops the start with an error. The playground has the same switches for trying it out.
+
+### Names and Addresses
+
+Patterns cannot find names, so this feature asks a model that runs on your own computer with [Ollama](https://ollama.com). It is free and needs no key:
+
+```bash
+NAME_MODEL=gemma4:e2b-it-q4_K_M npm start
+```
+
+- The local model reads the **unmasked** text. PII Shield refuses a `NAME_MODEL_URL` on another computer and Ollama `-cloud` models.
+- If the local model fails, the request gets `503` and nothing is sent.
+- It adds time to every request: about 1 second per 1,000 characters on the computer used for testing, plus a few seconds for the first request.
+- **A model can overlook a name**, and text written to trick it can make it do so. Do not treat this as a guarantee.
 
 ## Quick Start
 
@@ -109,8 +128,12 @@ Environment variables in [`.env.example`](.env.example) (callers pass their own 
 | `PORT` | `3000` | Listening port (host is hardcoded to `127.0.0.1`) |
 | `UPSTREAM_URL` | `https://api.openai.com` | Base `http:` or `https:` URL for the OpenAI-compatible upstream |
 | `MAX_BODY_SIZE` | `1mb` | Maximum JSON body size (positive bytes or `b`/`kb`/`mb`) |
-| `UPSTREAM_TIMEOUT_MS` | `30000` | Time limit for the whole upstream reply, in milliseconds |
+| `UPSTREAM_TIMEOUT_MS` | `30000` | Time limit for the upstream reply, in milliseconds; for a stream, the longest allowed silence |
 | `ALLOWED_HOSTS` | empty | Extra host names that may call the proxy, separated by commas (for example `host.docker.internal`) |
+| `DISABLED_TYPES` | empty | Data types that are not masked, separated by commas |
+| `NAME_MODEL` | empty | Local Ollama model that finds names and addresses; empty means off |
+| `NAME_MODEL_URL` | `http://127.0.0.1:11434` | Address of Ollama; must be on this computer |
+| `NAME_MODEL_TIMEOUT_MS` | `60000` | Time limit for the local name model, in milliseconds |
 | `EXPLAIN_PLACEHOLDERS` | `true` | Set to `false` to stop adding the system note about placeholders |
 
 ### Run & Verify (Fake Data Only)
@@ -162,6 +185,8 @@ npm start
 # Open http://127.0.0.1:3000
 ```
 
+**Browser-only demo:** `npm run build:demo` writes `web/dist-demo/`, a static page that runs the same masking code inside the browser and sends nothing. The manual `Publish demo` workflow can put it on GitHub Pages.
+
 **Vite hot-reload dev mode (two terminals):**
 
 ```bash
@@ -203,6 +228,8 @@ Offline inspection endpoint for the playground. Makes zero upstream calls, requi
 }
 ```
 
+An optional `disabledTypes` list, such as `["PHONE"]`, switches types off for this preview. `GET /api/settings` returns the known types and the server's current settings.
+
 **Response (`200 OK`):**
 
 ```json
@@ -240,7 +267,7 @@ Offline inspection endpoint for the playground. Makes zero upstream calls, requi
 
 ### `POST /v1/chat/completions`
 
-Forwards allowlisted non-streaming OpenAI Chat Completions requests to `UPSTREAM_URL` with masked identifiers, then filters and restores the response.
+Forwards allowlisted OpenAI Chat Completions requests to `UPSTREAM_URL` with masked identifiers, then filters and restores the response. With `"stream": true` the reply is an event stream; text that may be the start of a placeholder waits for the next chunk, and a stream that breaks ends with an `error` event instead of `[DONE]`.
 
 **Request:**
 
@@ -285,7 +312,7 @@ Forwards allowlisted non-streaming OpenAI Chat Completions requests to `UPSTREAM
 <details>
 <summary>Allowlisted request/response fields and JSON error format</summary>
 
-- **Allowed request fields (`src/mask.js`):** `model` (non-empty string), `messages` (`system`, `developer`, `user`, `assistant`; optional string `name`; string or `{ type: "text", text }` parts; `null` for `assistant`), optional `stop` (string or `string[]`), `temperature` (`0..2`), `top_p` (`0..1`), `n` (`>= 1` integer), `max_tokens` (`>= 1` integer), `max_completion_tokens` (`>= 1` integer), `presence_penalty` (`-2..2`), `frequency_penalty` (`-2..2`), `seed` (integer), `reasoning_effort`, `response_format` (`text`, `json_object`, or `json_schema` with its text masked), and `stream: false`. Other fields (`user`, `metadata`, `logprobs`, etc.) are dropped and named in the `X-PII-Shield-Dropped-Fields` response header.
+- **Allowed request fields (`src/mask.js`):** `model` (non-empty string), `messages` (`system`, `developer`, `user`, `assistant`; optional string `name`; string or `{ type: "text", text }` parts; `null` for `assistant`), optional `stop` (string or `string[]`), `temperature` (`0..2`), `top_p` (`0..1`), `n` (`>= 1` integer), `max_tokens` (`>= 1` integer), `max_completion_tokens` (`>= 1` integer), `presence_penalty` (`-2..2`), `frequency_penalty` (`-2..2`), `seed` (integer), `reasoning_effort`, `response_format` (`text`, `json_object`, or `json_schema` with its text masked), `stream`, and `stream_options.include_usage`. Other fields (`user`, `metadata`, `logprobs`, etc.) are dropped and named in the `X-PII-Shield-Dropped-Fields` response header.
 - **Allowed response fields (`src/server.js`):** `id`, `object`, `created`, `model`, `choices` (`index`, `message.role`, restored `message.content`, restored `message.refusal` if present, `finish_reason`), and numeric `usage` counters.
 - **Error envelope:** `{"error":{"message":"...","type":"invalid_request_error"|"proxy_error","code":"..."}}` (`code` only for a known upstream code such as `model_not_found`) without echoing input text, stack traces, or upstream error bodies.
 
@@ -296,7 +323,7 @@ Forwards allowlisted non-streaming OpenAI Chat Completions requests to `UPSTREAM
 | Status | Meaning |
 | --- | --- |
 | `200` | Succeeded (`/health`, `/api/preview`, `/v1/chat/completions`, static/SPA GET) |
-| `400` | Wrong `Content-Type`, bad JSON, validation error, `stream: true`, tools, non-text part, null byte (`%00`), malformed URI encoding |
+| `400` | Wrong `Content-Type`, bad JSON, validation error, tools, non-text part, null byte (`%00`), malformed URI encoding |
 | `403` | Static path traversal (`..`, `%2e`, `%252e%252e`), dotfiles/dot-directories (`/.env`, `/.git/config`), escaping symlink, a foreign `Host` or `Origin`, or upstream `403` |
 | `401` / `422` / `429` | Upstream status relayed with our own text, never the raw upstream body (`429` keeps `Retry-After`). Upstream `400`, `403`, `404`, and `413` are relayed the same way |
 | `404` | Unknown API or non-GET static route, or a model the upstream does not have |
@@ -304,28 +331,29 @@ Forwards allowlisted non-streaming OpenAI Chat Completions requests to `UPSTREAM
 | `414` | Request URI exceeds `2048` characters |
 | `500` | Unexpected internal proxy error |
 | `502` | Upstream `3xx` redirect, network failure, invalid upstream JSON, invalid response shape, or other non-OK upstream status |
+| `503` | The local name model failed, so nothing was sent |
 | `504` | Upstream request exceeded `UPSTREAM_TIMEOUT_MS` |
 
 ## Security and Privacy Model
 
 | Property | How It Is Enforced | Test Proving It |
 | --- | --- | --- |
-| **Loopback-only binding** | `startServer` hardcodes `DEFAULT_HOST = '127.0.0.1'` and ignores `HOST` env vars | `hardcodes host to 127.0.0.1 with no HOST env override to 0.0.0.0` ([`test/server.test.js`](test/server.test.js#L478-L495)) |
-| **No CORS headers** | No `Access-Control-*` headers emitted on API, preflight `OPTIONS`, or static responses | `POST /api/preview...` & `serves static / and non-/api GET SPA fallback same-origin with no CORS headers` ([`test/server.test.js`](test/server.test.js#L547-L736)) |
-| **No body or secret logging** | Central error handler returns generic messages; request/upstream bodies & `Authorization` excluded from `console` and responses | `masks all PII...`, `rejects bad JSON...`, `never follows upstream redirects...`, `POST /api/preview...` ([`test/server.test.js`](test/server.test.js#L166-L680)) |
-| **Streaming body size limit** | `createStreamingJsonParser` enforces `MAX_BODY_SIZE` on `content-length` and per chunk, destroying the socket on overflow without buffering | `aborts chunked streaming requests once MAX_BODY_SIZE is exceeded without buffering full body` ([`test/server.test.js`](test/server.test.js#L497-L545)) |
-| **Hardened static server** | `inspectRequestUrlSafety` blocks `>2048`-char URIs (`414`), `%00`/bad encodings (`400`), traversal & dot-segments (`403`); `express.static(..., { dotfiles: 'deny' })` + `fs.realpathSync` containment blocks escaping symlinks (`403`) | Individual focused static-server tests covering SPA fallback, `404` isolation, traversal, dotfiles, `%00`/length, and escaping symlinks ([`test/server.test.js`](test/server.test.js#L720-L809)) |
+| **Loopback-only binding** | `startServer` hardcodes `DEFAULT_HOST = '127.0.0.1'` and ignores `HOST` env vars | `hardcodes host to 127.0.0.1 with no HOST env override to 0.0.0.0` ([`test/server.test.js`](test/server.test.js#L466-L483)) |
+| **No CORS headers** | No `Access-Control-*` headers emitted on API, preflight `OPTIONS`, or static responses | `POST /api/preview...` & `serves static / and non-/api GET SPA fallback same-origin with no CORS headers` ([`test/server.test.js`](test/server.test.js#L535-L724)) |
+| **No body or secret logging** | Central error handler returns generic messages; request/upstream bodies & `Authorization` excluded from `console` and responses | `masks all PII...`, `rejects bad JSON...`, `never follows upstream redirects...`, `POST /api/preview...` ([`test/server.test.js`](test/server.test.js#L166-L668)) |
+| **Streaming body size limit** | `createStreamingJsonParser` enforces `MAX_BODY_SIZE` on `content-length` and per chunk, destroying the socket on overflow without buffering | `aborts chunked streaming requests once MAX_BODY_SIZE is exceeded without buffering full body` ([`test/server.test.js`](test/server.test.js#L485-L533)) |
+| **Hardened static server** | `inspectRequestUrlSafety` blocks `>2048`-char URIs (`414`), `%00`/bad encodings (`400`), traversal & dot-segments (`403`); `express.static(..., { dotfiles: 'deny' })` + `fs.realpathSync` containment blocks escaping symlinks (`403`) | Individual focused static-server tests covering SPA fallback, `404` isolation, traversal, dotfiles, `%00`/length, and escaping symlinks ([`test/server.test.js`](test/server.test.js#L708-L797)) |
 | **Local callers only** | A foreign `Host` header, or a foreign `Origin` on a request that sends data, gets `403`; this blocks DNS rebinding | `accepts only local callers unless a host is allowed` ([`test/proxy.test.js`](test/proxy.test.js)) |
-| **No upstream calls from `/api/preview`** | Handler runs `maskRequestPayload` + local synthetic restorer directly in memory without invoking `fetchImpl` | `POST /api/preview masks offline with zero upstream calls, no CORS, no API key, and no logs` ([`test/server.test.js`](test/server.test.js#L547-L680)) |
+| **No upstream calls from `/api/preview`** | Handler runs `maskRequestPayload` + local synthetic restorer directly in memory without invoking `fetchImpl` | `POST /api/preview masks offline with zero upstream calls, no CORS, no API key, and no logs` ([`test/server.test.js`](test/server.test.js#L535-L668)) |
 
 ## Limitations
 
 > [!WARNING]
 > **Read before using PII Shield with real data:**
-> - **Pattern-based only:** Only the types in the table above are detected. **Person names, street addresses, and unstructured context pass through unmasked.**
+> - **Pattern-based only:** Only the types in the table above are detected. **Person names and street addresses pass through unmasked unless you turn on `NAME_MODEL`, and even then some can be missed.**
 > - **Possible false positives and false negatives:** Mistyped numbers failing Verhoeff (Aadhaar) or Luhn (credit card) checksums, obfuscated values (`a l i c e @ ...`), a passport or bank account number without a label, or non-standard formats can pass through unmasked, while other text that fits a pattern can be masked.
 > - **The model cannot see inside a placeholder:** It cannot answer questions about the hidden characters, such as the domain of an email address.
-> - **Unsupported OpenAI features:** Streaming (`stream: true`), tool/function calling, and audio/image content parts are rejected (`400`).
+> - **Unsupported OpenAI features:** Tool/function calling and audio/image content parts are rejected (`400`). `/v1/responses` and `/v1/embeddings` do not exist (`404`).
 > - **Not a compliance guarantee and not security-audited:** This is a learning prototype that has not undergone a third-party security audit and does not provide any regulatory or compliance guarantee for **GDPR**, **HIPAA**, **PCI-DSS**, or **India DPDP**.
 
 ## Comparison With Existing PII Masking Tools
@@ -338,7 +366,7 @@ Forwards allowlisted non-streaming OpenAI Chat Completions requests to `UPSTREAM
 | **[Protect AI LLM Guard](https://github.com/protectai/llm-guard)** | Python, MIT | NER (`Presidio` / `spaCy` / transformers) + regex (`Anonymize`) | Detects person names; street address support `unverified` | Yes (`Anonymize` + `Vault` + `Deanonymize` output scanner) | Exposes `/analyze/*` & `/scan/*` API via [`llm_guard_api`](https://github.com/protectai/llm-guard/tree/main/llm_guard_api); drop-in OpenAI proxy `unverified` | Self-hosted, free |
 | **[Google Cloud Sensitive Data Protection](https://cloud.google.com/sensitive-data-protection)** | Managed cloud API (proprietary) | Cloud DLP `infoTypes` (200+ ML/regex/checksum detectors) | Yes (`PERSON_NAME`, `STREET_ADDRESS`) | Yes (cryptographic tokenization & FPE via Cloud KMS) | No (content & storage de-identification API) | Managed GCP, pay-as-you-go (inspect & transform billing per GB/tier; see [official pricing](https://cloud.google.com/sensitive-data-protection/pricing), exact tier schedule `unverified`) |
 | **[scrubadub](https://github.com/LeapBeyond/scrubadub)** | Python, Apache-2.0 | Modular detectors (regex, `python-phonenumbers`, optional NER) | Yes (`Names` via optional NLP plugins; `Addresses`/postal codes US, GB, CA) | No built-in restore (`scrubadub.clean` is one-way) | No (Python library only) | Self-hosted, free |
-| **PII Shield** (`alshadnjr/pii-shield`) | Node.js `>=20.19` (`20.19+`, `22.13+`, `24+`; `web/` in React+Vite), MIT | Deterministic regex + checksums (Verhoeff, Luhn), 16 entity types | No (free-text names and addresses pass through unmasked) | Yes (single-pass per-request in-memory `Map`) | Yes (`POST /v1/chat/completions` + offline `/api/preview`) | Self-hosted localhost (`127.0.0.1`), free (learning prototype, unaudited) |
+| **PII Shield** (`alshadnjr/pii-shield`) | Node.js `>=20.19` (`20.19+`, `22.13+`, `24+`; `web/` in React+Vite), MIT | Deterministic regex + checksums (Verhoeff, Luhn), 16 entity types, plus an optional local model | Optional, with a local Ollama model | Yes (single-pass per-request in-memory `Map`) | Yes (`POST /v1/chat/completions` + offline `/api/preview`) | Self-hosted localhost (`127.0.0.1`), free (learning prototype, unaudited) |
 
 <details>
 <summary>Verified official comparison sources (2026-12-16)</summary>
@@ -365,6 +393,7 @@ End-to-end Playwright checks run locally against `127.0.0.1` (excluded from GitH
 
 ```bash
 npx playwright install chromium   # one-time Chromium download
+npm run build && npm run build:demo
 npm run e2e
 ```
 
@@ -374,6 +403,7 @@ npm run e2e
 pii-shield/
 ├── .github/workflows/ci.yml   # GitHub Actions CI workflow (lint, typecheck, test, build)
 ├── .env.example               # Runtime environment template
+├── CHANGELOG.md               # What changed in each version
 ├── DESIGN.md                  # Playground design spec and NEVER USE rules
 ├── REPORT.md                  # UX laws, contrast measurements, verification results & gaps
 ├── SECURITY.md                # Supported versions and private vulnerability reporting policy
@@ -385,6 +415,9 @@ pii-shield/
 ├── src/
 │   ├── detectors/             # one file per type, labelled identifiers, normalize (look-alike characters) + index
 │   ├── mask.js                # Request allowlist validation, masking Map, single-pass restore
+│   ├── names.js               # Optional local model that finds names and addresses
+│   ├── preview.js             # Playground preview, shared by the server and the browser-only demo
+│   ├── stream.js              # Event stream reading and restoring
 │   └── server.js              # Hardcoded 127.0.0.1 Express proxy, /api/preview, static server
 ├── test/                      # Vitest unit & integration suites (synthetic data only)
 └── web/                       # React + Vite local playground (self-hosted fonts & icons)
@@ -392,8 +425,7 @@ pii-shield/
 
 ## Roadmap
 
-- [ ] Optional local NER sidecar/plugin for detecting person names and street addresses without external API calls.
-- [ ] Bounded lookbehind stream buffer to support SSE `stream: true` responses without splitting placeholders.
+- [ ] Tool and function calling with masked arguments.
 - [ ] User-configurable custom regex patterns loaded from a local JSON policy file (with zero PII logging).
 - [ ] Automated CI browser verification once a pinned/cached browser runner setup is standardized.
 

@@ -218,6 +218,11 @@ test('keyboard-only flow, Ctrl/Cmd+Enter submit, Escape closes modal returning f
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Close privacy notice' })).toBeFocused();
+  // Tab and Shift+Tab stay inside the open dialog
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Close privacy notice' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('button', { name: 'Close privacy notice' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Privacy notice' })).toBeFocused();
@@ -276,4 +281,32 @@ test('keyboard-only flow, Ctrl/Cmd+Enter submit, Escape closes modal returning f
   expect(guards.pageErrors).toEqual([]);
 
   await context.close();
+});
+
+test('warns that data may be missed, clears old results on edit, and marks only real placeholders', async ({
+  page,
+}) => {
+  const guards = attachTelemetryGuards(page);
+  await page.goto(baseUrl, { waitUntil: 'networkidle' });
+  const input = page.getByLabel('Prompt text (use fake data only)');
+  const inspect = page.getByRole('button', { name: 'Inspect & Mask' });
+
+  await input.fill('My friend typed [EMAIL_1] here');
+  await inspect.click();
+  await expect(page.getByText('Nothing was masked.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Some private data may be missed/)).toBeVisible();
+  await expect(page.locator('mark')).toHaveCount(0);
+
+  await input.fill('Card 4111 1111 1111 1111 12/27, pay alice@okaxis');
+  await expect(page.getByRole('heading', { name: 'Text changed' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Simulated reply' })).toHaveCount(0);
+
+  await inspect.click();
+  await expect(page.getByText(/Some private data may be missed/)).toBeVisible();
+  await expect(page.locator('.count-cell', { hasText: 'UPI_ID' })).toContainText('1');
+  await expect(page.locator('mark').first()).toHaveText('[CREDIT_CARD_1]');
+
+  expect(guards.externalRequests).toEqual([]);
+  expect(guards.consoleErrors).toEqual([]);
+  expect(guards.failedRequests).toEqual([]);
 });

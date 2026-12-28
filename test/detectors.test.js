@@ -112,10 +112,10 @@ describe('Aadhaar detector (Verhoeff checksum)', () => {
 });
 
 describe('PAN detector', () => {
-  it('detects valid fake PAN numbers and ignores lowercase or random codes', () => {
+  it('detects fake PAN numbers in any letter case and ignores random codes', () => {
     const text = 'PAN: ABCDE1234F; fake ref abcd1234ef; lowercase abcde1234f; too long ABCDE12345F.';
     const res = detectPans(text);
-    expect(res.map((m) => m.value)).toEqual(['ABCDE1234F']);
+    expect(res.map((m) => m.value)).toEqual(['ABCDE1234F', 'abcde1234f']);
   });
 });
 

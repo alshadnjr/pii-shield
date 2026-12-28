@@ -99,7 +99,7 @@ async function runDemo() {
 
     const upstreamPayload = /** @type {Record<string, any> | null} */ (receivedByUpstream);
     console.log('2) Payload received by mock model (PII Shield -> upstream):');
-    console.log(`   ${upstreamPayload?.messages?.[0]?.content ?? ''}\n`);
+    console.log(`   ${upstreamPayload?.messages?.at(-1)?.content ?? ''}\n`);
 
     console.log('3) Restored reply (PII Shield -> client):');
     console.log(`   ${restoredBody.choices[0].message.content}`);

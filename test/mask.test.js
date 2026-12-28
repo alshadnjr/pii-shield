@@ -84,7 +84,7 @@ describe('maskRequestPayload & restoreResponse', () => {
 
     const { maskedBody } = maskRequestPayload(req);
 
-    expect(maskedBody).not.toHaveProperty('response_format');
+    expect(maskedBody.response_format).toEqual({ type: 'json_object' });
     expect(maskedBody).not.toHaveProperty('metadata');
     expect(maskedBody.messages[0]).not.toHaveProperty('extra_hidden_field');
     expect(maskedBody.messages[0].name).toBe('[EMAIL_1]');

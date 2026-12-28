@@ -1,8 +1,11 @@
 import { detectAadhaars } from './aadhaar.js';
 import { detectCreditCards } from './creditCard.js';
 import { detectEmails } from './email.js';
+import { detectLabelled } from './labelled.js';
+import { normalizeText } from './normalize.js';
 import { detectPans } from './pan.js';
 import { detectPhones } from './phone.js';
+import { detectUpiIds } from './upi.js';
 
 /**
  * @typedef {import('./email.js').PiiMatch} PiiMatch
@@ -12,63 +15,95 @@ import { detectPhones } from './phone.js';
 /** @type {Record<PiiType, number>} */
 const TYPE_PRIORITY = {
   EMAIL: 0,
-  CREDIT_CARD: 1,
-  AADHAAR: 2,
-  PAN: 3,
-  PHONE: 4,
+  SECRET: 1,
+  CREDIT_CARD: 2,
+  UPI_ID: 3,
+  GSTIN: 4,
+  PASSPORT: 5,
+  VOTER_ID: 6,
+  DRIVING_LICENCE: 7,
+  DATE_OF_BIRTH: 8,
+  SSN: 9,
+  IFSC: 10,
+  AADHAAR: 11,
+  PAN: 12,
+  BANK_ACCOUNT: 13,
+  IP_ADDRESS: 14,
+  PHONE: 15,
 };
 
+export const PII_TYPES = /** @type {PiiType[]} */ (Object.keys(TYPE_PRIORITY));
+
 /**
- * Runs all PII detectors and resolves overlapping spans by:
- * 1. Email matches ahead of numeric detectors (e.g. 9876543210@example.com -> single EMAIL)
- * 2. Longest match first
- * 3. Detector specificity priority (CREDIT_CARD -> AADHAAR -> PAN -> PHONE)
+ * @param {PiiMatch} a
+ * @param {PiiMatch} b
+ * @returns {boolean}
+ */
+function outranks(a, b) {
+  if ((a.type === 'EMAIL') !== (b.type === 'EMAIL')) return a.type === 'EMAIL';
+  const lengthDifference = a.end - a.start - (b.end - b.start);
+  if (lengthDifference !== 0) return lengthDifference > 0;
+  return TYPE_PRIORITY[a.type] < TYPE_PRIORITY[b.type];
+}
+
+/**
+ * Turns overlapping matches into one match that covers all of them, so the losing match never
+ * leaves some of its characters unmasked. The type comes from the winner:
+ * EMAIL first, then the longest match, then TYPE_PRIORITY.
+ * @param {PiiMatch[]} candidates
+ * @param {string} text
+ * @returns {PiiMatch[]}
+ */
+export function resolveOverlaps(candidates, text) {
+  const sorted = [...candidates].sort((a, b) => a.start - b.start || b.end - a.end);
+  /** @type {Array<{ winner: PiiMatch, start: number, end: number }>} */
+  const covered = [];
+  for (const match of sorted) {
+    const previous = covered[covered.length - 1];
+    if (previous && match.start < previous.end) {
+      previous.end = Math.max(previous.end, match.end);
+      if (outranks(match, previous.winner)) previous.winner = match;
+    } else {
+      covered.push({ winner: match, start: match.start, end: match.end });
+    }
+  }
+  return covered.map(({ winner, start, end }) => ({
+    type: winner.type,
+    value: text.slice(start, end),
+    start,
+    end,
+  }));
+}
+
+/**
+ * Runs all PII detectors on a normalized copy of the text and returns
+ * non-overlapping matches whose positions and values refer to the original text.
  * @param {string} text
  * @returns {PiiMatch[]}
  */
 export function detectPii(text) {
   if (typeof text !== 'string' || !text) return [];
 
-  /** @type {PiiMatch[]} */
+  const normalized = normalizeText(text);
   const candidates = [
-    ...detectEmails(text),
-    ...detectCreditCards(text),
-    ...detectAadhaars(text),
-    ...detectPans(text),
-    ...detectPhones(text),
-  ];
+    ...detectEmails(normalized.text),
+    ...detectUpiIds(normalized.text),
+    ...detectCreditCards(normalized.text),
+    ...detectAadhaars(normalized.text),
+    ...detectPans(normalized.text),
+    ...detectPhones(normalized.text),
+    ...detectLabelled(normalized.text),
+  ].map((match) => ({ ...match, ...normalized.toOriginal(match.start, match.end) }));
 
-  candidates.sort((a, b) => {
-    const aIsEmail = a.type === 'EMAIL' ? 0 : 1;
-    const bIsEmail = b.type === 'EMAIL' ? 0 : 1;
-    if (aIsEmail !== bIsEmail) return aIsEmail - bIsEmail;
-
-    const lenDiff = b.end - b.start - (a.end - a.start);
-    if (lenDiff !== 0) return lenDiff;
-
-    const prioDiff = (TYPE_PRIORITY[a.type] ?? 99) - (TYPE_PRIORITY[b.type] ?? 99);
-    if (prioDiff !== 0) return prioDiff;
-
-    return a.start - b.start;
-  });
-
-  /** @type {PiiMatch[]} */
-  const accepted = [];
-  for (const cand of candidates) {
-    const overlaps = accepted.some((existing) => cand.start < existing.end && cand.end > existing.start);
-    if (!overlaps) {
-      accepted.push(cand);
-    }
-  }
-
-  accepted.sort((a, b) => a.start - b.start);
-  return accepted;
+  return resolveOverlaps(candidates, text);
 }
 
 export {
   detectAadhaars,
   detectCreditCards,
   detectEmails,
+  detectLabelled,
   detectPans,
   detectPhones,
+  detectUpiIds,
 };

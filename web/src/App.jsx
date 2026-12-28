@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   FileText,
   Info,
@@ -18,7 +18,7 @@ import { SAMPLE_FAKE_PROMPT } from './data/samplePrompts.js';
 
 /**
  * @typedef {'light' | 'dark'} ThemeMode
- * @typedef {'empty' | 'loading' | 'ready' | 'error'} PreviewStatus
+ * @typedef {'empty' | 'stale' | 'loading' | 'ready' | 'error'} PreviewStatus
  */
 
 /** @returns {ThemeMode} */
@@ -36,6 +36,8 @@ export function App() {
   const [status, setStatus] = useState(/** @type {PreviewStatus} */ ('empty'));
   const [errorMessage, setErrorMessage] = useState('');
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  // Counts edits and inspections, so a slow answer for older text is ignored
+  const inspectionId = useRef(0);
 
   /**
    * @param {string} textToInspect
@@ -47,6 +49,8 @@ export function App() {
       return;
     }
 
+    inspectionId.current += 1;
+    const id = inspectionId.current;
     setErrorMessage('');
     setStatus('loading');
 
@@ -58,6 +62,7 @@ export function App() {
       });
 
       const payload = await response.json().catch(() => null);
+      if (id !== inspectionId.current) return;
       if (!response.ok) {
         const serverMessage =
           payload && typeof payload === 'object' && payload.error?.message
@@ -71,6 +76,7 @@ export function App() {
       setResult(/** @type {PreviewResponseData} */ (payload));
       setStatus('ready');
     } catch {
+      if (id !== inspectionId.current) return;
       setErrorMessage('Could not reach the local preview server on 127.0.0.1.');
       setStatus(result ? 'ready' : 'error');
     }
@@ -80,6 +86,17 @@ export function App() {
   function handleSubmit(event) {
     event.preventDefault();
     void runInspection(prompt);
+  }
+
+  /** @param {string} text */
+  function handleEdit(text) {
+    setPrompt(text);
+    if (status === 'empty' || status === 'stale') return;
+    // The old result does not describe the new text
+    inspectionId.current += 1;
+    setResult(null);
+    setErrorMessage('');
+    setStatus(result || status === 'loading' ? 'stale' : 'empty');
   }
 
   function handleLoadSample() {
@@ -150,7 +167,7 @@ export function App() {
             id="prompt-input"
             className="prompt-input"
             value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => handleEdit(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Paste fake contact or billing text to see what leaves your machine..."
             rows={4}
@@ -196,6 +213,12 @@ export function App() {
           <InspectionResults status={status} data={result} />
         </div>
       </main>
+
+      <footer className="site-footer">
+        <a href="https://github.com/alshadnjr/pii-shield#readme" rel="noreferrer">
+          Documentation and source on GitHub
+        </a>
+      </footer>
 
       <PrivacyNoticeDialog isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
     </div>

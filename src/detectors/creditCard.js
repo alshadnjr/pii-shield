@@ -1,3 +1,10 @@
+import {
+  digitWindows,
+  findDigitClusters,
+  isPartOfDecimal,
+  mergeOverlappingSpans,
+} from './digits.js';
+
 /**
  * @typedef {import('./email.js').PiiMatch} PiiMatch
  */
@@ -24,34 +31,51 @@ export function isValidLuhn(digits) {
   return sum % 10 === 0;
 }
 
-const CREDIT_CARD_REGEX =
-  /(?<![\dA-Za-z_.-])(\d(?:[ -]?\d){12,18})(?![\dA-Za-z_]|(?:[.-]\d))/g;
+// Digit groupings printed on real cards, e.g. 4-4-4-4 (Visa) and 4-6-5 (Amex)
+const CARD_SHAPES = new Set([
+  '4-4-4-4',
+  '4-4-4-4-3',
+  '4-4-4-1',
+  '4-4-5',
+  '4-6-5',
+  '4-6-4',
+  '8-8',
+  '4-12',
+  '6-10',
+  '4-4-8',
+  '4-8-4',
+  '8-4-4',
+]);
 
 /**
- * Detects 13-19 digit credit card numbers (plain, spaced, or hyphenated) passing Luhn check.
+ * Detects 13-19 digit credit card numbers passing the Luhn check, also when an expiry date,
+ * CVV, or other number stands directly before or after the card.
  * @param {string} text
  * @returns {PiiMatch[]}
  */
 export function detectCreditCards(text) {
   if (typeof text !== 'string' || !text) return [];
-  /** @type {PiiMatch[]} */
-  const matches = [];
-  CREDIT_CARD_REGEX.lastIndex = 0;
+  const spans = [];
 
-  let m;
-  while ((m = CREDIT_CARD_REGEX.exec(text)) !== null) {
-    const raw = m[1];
-    // Reject mixed or awkward trailing hyphen splits inside longer expressions
-    if (/--|\s\s/.test(raw)) continue;
-    const digits = raw.replace(/[ -]/g, '');
-    if (isValidLuhn(digits)) {
-      matches.push({
-        type: 'CREDIT_CARD',
-        value: raw,
-        start: m.index,
-        end: m.index + raw.length,
-      });
+  for (const cluster of findDigitClusters(text)) {
+    for (const window of digitWindows(cluster, 13, 19)) {
+      if (!isValidLuhn(window.digits)) continue;
+      if (window.first === window.last) {
+        if (isPartOfDecimal(text, window.start, window.end)) continue;
+      } else {
+        const hasCardShape = CARD_SHAPES.has(window.shape) && /^(?:[2-6]|8[12])/.test(window.digits);
+        const isPlainWhole =
+          window.isWholeCluster && window.separators.every((sep) => sep === ' ' || sep === '-');
+        if (!hasCardShape && !isPlainWhole) continue;
+      }
+      spans.push({ start: window.start, end: window.end });
     }
   }
-  return matches;
+
+  return mergeOverlappingSpans(spans).map(({ start, end }) => ({
+    type: 'CREDIT_CARD',
+    value: text.slice(start, end),
+    start,
+    end,
+  }));
 }

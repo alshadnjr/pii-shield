@@ -17,6 +17,8 @@ import { MaskError, maskRequestPayload } from './mask.js';
  * @property {number} [upstreamTimeoutMs]
  * @property {typeof globalThis.fetch} [fetchImpl]
  * @property {string} [staticDir]
+ * @property {string[]} [allowedHosts] extra host names accepted besides localhost
+ * @property {boolean} [explainPlaceholders]
  */
 
 export const DEFAULT_HOST = '127.0.0.1';
@@ -26,6 +28,101 @@ const DEFAULT_MAX_BODY_SIZE = '1mb';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_MODEL = 'gpt-4o-mini';
 const MAX_REQUEST_URL_LENGTH = 2048;
+const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "font-src 'self' data:",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+// Upstream statuses the caller can act on. The text is ours: upstream text may repeat the prompt.
+/** @type {Record<number, string>} */
+const RELAYED_UPSTREAM_ERRORS = {
+  400: 'The model server rejected the request. Check the model name and settings.',
+  401: 'The model server rejected the API key.',
+  403: 'The model server denied access.',
+  404: 'The model server could not find this model or address. Check the model name and UPSTREAM_URL.',
+  413: 'The model server says the request is too large.',
+  422: 'The model server could not process the request. Check the settings.',
+  429: 'The model server is rate limiting. Try again later.',
+};
+const SAFE_UPSTREAM_CODES = new Set([
+  'model_not_found',
+  'context_length_exceeded',
+  'invalid_api_key',
+  'insufficient_quota',
+  'rate_limit_exceeded',
+  'unsupported_parameter',
+  'unsupported_value',
+]);
+
+class UpstreamError extends MaskError {
+  /**
+   * @param {number} status
+   * @param {string} [code]
+   * @param {string} [retryAfter]
+   */
+  constructor(status, code, retryAfter) {
+    const message = RELAYED_UPSTREAM_ERRORS[status];
+    super(message ?? 'Upstream model request failed.', message ? status : 502);
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
+
+/**
+ * Reads only a known error code and the retry delay from a failed upstream reply.
+ * @param {Response} upstreamRes
+ * @returns {Promise<UpstreamError>}
+ */
+async function toUpstreamError(upstreamRes) {
+  const body = await upstreamRes.json().catch(() => null);
+  const code = isPlainObject(body) && isPlainObject(body.error) ? body.error.code : undefined;
+  const retryAfter = upstreamRes.headers.get('retry-after') ?? '';
+  return new UpstreamError(
+    upstreamRes.status,
+    SAFE_UPSTREAM_CODES.has(code) ? code : undefined,
+    /^(?:\d{1,6}|[A-Za-z]{3}, [\w: ]{10,30})$/.test(retryAfter) ? retryAfter : undefined
+  );
+}
+
+/**
+ * Refuses requests addressed to, or sent from, any site other than this machine. Without this a
+ * web page could point its own domain at 127.0.0.1 (DNS rebinding) and use the proxy.
+ * @param {string[]} extraHosts
+ * @returns {import('express').RequestHandler}
+ */
+function allowLocalCallersOnly(extraHosts) {
+  const allowed = new Set([...LOCAL_HOSTS, ...extraHosts.map((host) => host.toLowerCase())]);
+  /** @param {string} url */
+  const isAllowed = (url) => {
+    try {
+      return allowed.has(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  };
+  return (req, res, next) => {
+    // Reading a static page needs no origin check: without CORS headers other sites cannot see it
+    const origin = req.method === 'GET' || req.method === 'HEAD' ? undefined : req.get('origin');
+    if (isAllowed(`http://${req.get('host')}`) && (origin === undefined || isAllowed(origin))) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      error: {
+        message: 'This host or origin is not allowed. Add its host name to ALLOWED_HOSTS if you trust it.',
+        type: 'invalid_request_error',
+      },
+    });
+  };
+}
 const DEFAULT_STATIC_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../web/dist'
@@ -380,10 +477,28 @@ export function createApp(options = {}) {
     options.upstreamTimeoutMs ??
     (Number(process.env.UPSTREAM_TIMEOUT_MS) || DEFAULT_UPSTREAM_TIMEOUT_MS);
   const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const allowedHosts =
+    options.allowedHosts ??
+    (process.env.ALLOWED_HOSTS || '')
+      .split(',')
+      .map((host) => host.trim())
+      .filter(Boolean);
+  const explainPlaceholders =
+    options.explainPlaceholders ?? process.env.EXPLAIN_PLACEHOLDERS !== 'false';
 
   const app = express();
   app.disable('x-powered-by');
   const jsonParser = createStreamingJsonParser(maxBodyBytes);
+
+  app.use((_req, res, next) => {
+    res.set({
+      'Content-Security-Policy': CONTENT_SECURITY_POLICY,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+    next();
+  });
+  app.use(allowLocalCallersOnly(allowedHosts));
 
   app.get('/health', (_req, res) => {
     res.status(200).json({
@@ -406,18 +521,21 @@ export function createApp(options = {}) {
 
       const original = req.body.prompt;
       const { maskedBody, restoreResponse, countsByType, totalMasked, placeholders } =
-        maskRequestPayload({
-          model: DEFAULT_PREVIEW_MODEL,
-          messages: [{ role: 'user', content: original }],
-        });
+        maskRequestPayload(
+          {
+            model: DEFAULT_PREVIEW_MODEL,
+            messages: [{ role: 'user', content: original }],
+          },
+          { explainPlaceholders }
+        );
 
-      const maskedPrompt =
-        typeof maskedBody.messages[0]?.content === 'string' ? maskedBody.messages[0].content : '';
+      // The user turn is last: a system note about placeholders may stand before it
+      const maskedPrompt = maskedBody.messages.at(-1).content;
 
       const simulatedMaskedReply =
         placeholders.length > 0
           ? `Processed request locally with placeholders: ${placeholders.join(', ')}.`
-          : 'No supported personal identifiers were detected in the prompt.';
+          : 'Nothing was masked. PII Shield can miss private data, so check the text yourself.';
 
       const restoredSim = restoreResponse({
         choices: [
@@ -447,6 +565,7 @@ export function createApp(options = {}) {
         },
         countsByType,
         totalMasked,
+        placeholders,
       });
     } catch (err) {
       next(err);
@@ -454,8 +573,23 @@ export function createApp(options = {}) {
   });
 
   app.post('/v1/chat/completions', requireJsonContentType, jsonParser, async (req, res, next) => {
+    const controller = new AbortController();
+    let timedOut = false;
+    /** @type {NodeJS.Timeout | undefined} */
+    let timer;
+    // Stop the model call when the caller leaves, so it does not keep running and costing money
+    res.once('close', () => {
+      if (!res.writableFinished) controller.abort();
+    });
+
     try {
-      const { maskedBody, restoreResponse, restoreText } = maskRequestPayload(req.body);
+      const { maskedBody, restoreResponse, restoreText, droppedFields } = maskRequestPayload(
+        req.body,
+        { explainPlaceholders }
+      );
+      if (droppedFields.length > 0) {
+        res.set('X-PII-Shield-Dropped-Fields', droppedFields.join(', '));
+      }
 
       // Build upstream headers strictly from scratch so caller headers never leak.
       /** @type {Record<string, string>} */
@@ -467,8 +601,11 @@ export function createApp(options = {}) {
         upstreamHeaders.Authorization = authHeader;
       }
 
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), upstreamTimeoutMs);
+      // The limit covers the whole reply, because a model can also stall half way through the body
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, upstreamTimeoutMs);
 
       let upstreamRes;
       try {
@@ -479,13 +616,8 @@ export function createApp(options = {}) {
           redirect: 'manual',
           signal: controller.signal,
         });
-      } catch (err) {
-        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-          throw new MaskError('Upstream request timed out.', 504);
-        }
+      } catch {
         throw new MaskError('Upstream request failed.', 502);
-      } finally {
-        clearTimeout(timer);
       }
 
       if (
@@ -496,11 +628,7 @@ export function createApp(options = {}) {
       }
 
       if (!upstreamRes.ok) {
-        const safeStatus =
-          upstreamRes.status === 401 || upstreamRes.status === 403 || upstreamRes.status === 429
-            ? upstreamRes.status
-            : 502;
-        throw new MaskError('Upstream model request failed.', safeStatus);
+        throw await toUpstreamError(upstreamRes);
       }
 
       let upstreamJson;
@@ -513,7 +641,10 @@ export function createApp(options = {}) {
       const safeResponse = sanitizeAndRestoreResponse(upstreamJson, restoreResponse, restoreText);
       res.status(200).json(safeResponse);
     } catch (err) {
-      next(err);
+      if (res.destroyed) return;
+      next(timedOut ? new MaskError('Upstream request timed out.', 504) : err);
+    } finally {
+      clearTimeout(timer);
     }
   });
 
@@ -664,10 +795,13 @@ export function createApp(options = {}) {
       }
 
       if (err instanceof MaskError) {
+        const { code, retryAfter } = err instanceof UpstreamError ? err : {};
+        if (retryAfter) res.set('Retry-After', retryAfter);
         res.status(err.statusCode).json({
           error: {
             message: err.message,
             type: err.statusCode >= 500 ? 'proxy_error' : 'invalid_request_error',
+            ...(code ? { code } : {}),
           },
         });
         return;

@@ -1,3 +1,11 @@
+import {
+  digitWindows,
+  findDigitClusters,
+  hasNonPersonalLabel,
+  isPartOfDecimal,
+  mergeOverlappingSpans,
+} from './digits.js';
+
 /**
  * @typedef {import('./email.js').PiiMatch} PiiMatch
  */
@@ -43,31 +51,35 @@ export function isValidVerhoeff(digits) {
   return c === 0;
 }
 
-const AADHAAR_REGEX = /(?<![\dA-Za-z_.-])([2-9]\d{3}[ -]?\d{4}[ -]?\d{4})(?![\dA-Za-z_]|(?:[.-]\d))/g;
+const AADHAAR_SHAPES = new Set(['12', '4-4-4', '4-8', '8-4', '6-6', '3-3-3-3']);
 
 /**
- * Detects 12-digit Aadhaar numbers (plain, spaced, or hyphenated) passing Verhoeff check.
+ * Detects 12-digit Aadhaar numbers (plain or grouped) passing the Verhoeff check.
  * @param {string} text
  * @returns {PiiMatch[]}
  */
 export function detectAadhaars(text) {
   if (typeof text !== 'string' || !text) return [];
-  /** @type {PiiMatch[]} */
-  const matches = [];
-  AADHAAR_REGEX.lastIndex = 0;
+  const spans = [];
 
-  let m;
-  while ((m = AADHAAR_REGEX.exec(text)) !== null) {
-    const raw = m[1];
-    const digits = raw.replace(/[ -]/g, '');
-    if (isValidVerhoeff(digits)) {
-      matches.push({
-        type: 'AADHAAR',
-        value: raw,
-        start: m.index,
-        end: m.index + raw.length,
-      });
+  for (const cluster of findDigitClusters(text)) {
+    for (const window of digitWindows(cluster, 12, 12)) {
+      if (!/^[2-9]/.test(window.digits) || !AADHAAR_SHAPES.has(window.shape)) continue;
+      if (!isValidVerhoeff(window.digits)) continue;
+      if (
+        window.first === window.last &&
+        (isPartOfDecimal(text, window.start, window.end) || hasNonPersonalLabel(text, window.start))
+      ) {
+        continue;
+      }
+      spans.push({ start: window.start, end: window.end });
     }
   }
-  return matches;
+
+  return mergeOverlappingSpans(spans).map(({ start, end }) => ({
+    type: 'AADHAAR',
+    value: text.slice(start, end),
+    start,
+    end,
+  }));
 }

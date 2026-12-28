@@ -272,10 +272,13 @@ describe('PII Shield HTTP server', () => {
       const upstreamJson = JSON.parse(upstreamRawBody);
       expect(upstreamJson).not.toHaveProperty('response_format');
       expect(upstreamJson).not.toHaveProperty('user');
-      expect(upstreamJson.messages[0]).not.toHaveProperty('extra_hidden');
-      expect(upstreamJson.messages[0].name).toBe('[EMAIL_1]');
+      // A system note explains the placeholders, then comes the caller's own message
+      expect(upstreamJson.messages).toHaveLength(2);
+      expect(upstreamJson.messages[0].role).toBe('system');
+      expect(upstreamJson.messages[1]).not.toHaveProperty('extra_hidden');
+      expect(upstreamJson.messages[1].name).toBe('[EMAIL_1]');
       expect(upstreamJson.stop).toEqual(['CALL [PHONE_1]']);
-      expect(upstreamJson.messages[0].content).toEqual([
+      expect(upstreamJson.messages[1].content).toEqual([
         { type: 'text', text: 'Email [EMAIL_1], Phone [PHONE_1]' },
         { type: 'text', text: 'IDs [AADHAAR_1], [PAN_1], Card [CREDIT_CARD_1]' },
       ]);
@@ -582,7 +585,7 @@ describe('PII Shield HTTP server', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Origin: 'https://evil.example',
+          Origin: baseUrl,
         },
         body: JSON.stringify({ prompt }),
       });
@@ -602,7 +605,10 @@ describe('PII Shield HTTP server', () => {
       }
       expect(data.upstreamPayload).toEqual({
         model: 'gpt-4o-mini',
-        messages: [{ role: 'user', content: data.maskedPrompt }],
+        messages: [
+          { role: 'system', content: expect.stringContaining('[EMAIL_1]') },
+          { role: 'user', content: data.maskedPrompt },
+        ],
       });
       expect(data.countsByType).toEqual({
         EMAIL: 1,

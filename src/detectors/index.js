@@ -1,6 +1,7 @@
 import { detectAadhaars } from './aadhaar.js';
 import { detectCreditCards } from './creditCard.js';
 import { detectEmails } from './email.js';
+import { detectKnownValues } from './known.js';
 import { detectLabelled } from './labelled.js';
 import { normalizeText } from './normalize.js';
 import { detectPans } from './pan.js';
@@ -10,6 +11,10 @@ import { detectUpiIds } from './upi.js';
 /**
  * @typedef {import('./email.js').PiiMatch} PiiMatch
  * @typedef {import('./email.js').PiiType} PiiType
+ *
+ * @typedef {object} DetectOptions
+ * @property {PiiType[]} [disabledTypes] types the user switched off
+ * @property {Array<{ type: PiiType, value: string }>} [knownValues] names and addresses found by the local model
  */
 
 /** @type {Record<PiiType, number>} */
@@ -30,6 +35,8 @@ const TYPE_PRIORITY = {
   BANK_ACCOUNT: 13,
   IP_ADDRESS: 14,
   PHONE: 15,
+  ADDRESS: 16,
+  PERSON_NAME: 17,
 };
 
 export const PII_TYPES = /** @type {PiiType[]} */ (Object.keys(TYPE_PRIORITY));
@@ -79,9 +86,10 @@ export function resolveOverlaps(candidates, text) {
  * Runs all PII detectors on a normalized copy of the text and returns
  * non-overlapping matches whose positions and values refer to the original text.
  * @param {string} text
+ * @param {DetectOptions} [options]
  * @returns {PiiMatch[]}
  */
-export function detectPii(text) {
+export function detectPii(text, { disabledTypes = [], knownValues = [] } = {}) {
   if (typeof text !== 'string' || !text) return [];
 
   const normalized = normalizeText(text);
@@ -93,7 +101,10 @@ export function detectPii(text) {
     ...detectPans(normalized.text),
     ...detectPhones(normalized.text),
     ...detectLabelled(normalized.text),
-  ].map((match) => ({ ...match, ...normalized.toOriginal(match.start, match.end) }));
+    ...detectKnownValues(normalized.text, knownValues),
+  ]
+    .filter(({ type }) => !disabledTypes.includes(type))
+    .map((match) => ({ ...match, ...normalized.toOriginal(match.start, match.end) }));
 
   return resolveOverlaps(candidates, text);
 }

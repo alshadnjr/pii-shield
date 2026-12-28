@@ -1,5 +1,3 @@
-import { isIPv4, isIPv6 } from 'node:net';
-
 /**
  * @typedef {import('./email.js').PiiMatch} PiiMatch
  * @typedef {import('./email.js').PiiType} PiiType
@@ -16,6 +14,16 @@ const DATE = String.raw`(?:\d{1,2}[-/. ]\d{1,2}[-/. ]\d{2,4}|\d{4}[-/.]\d{1,2}[-
 // "password: string" and "token = null" are code or documentation, not a leaked secret
 const PLACEHOLDER_SECRET_REGEX =
   /^(?:string|str|null|undefined|none|true|false|required|optional|text|any|number|boolean|varchar.*|\*+|x+|\.+)[,;.)]*$/i;
+
+/** @param {string} value */
+const isIPv4 = (value) => value.split('.').every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+
+/** @param {string} value digit groups joined by ":" or "::" */
+function isIPv6(value) {
+  const groups = value.split(':').filter(Boolean).length;
+  const shortenings = value.split('::').length - 1;
+  return shortenings === 0 ? groups === 8 : shortenings === 1 && groups <= 7;
+}
 
 /** @type {Rule[]} */
 const RULES = [

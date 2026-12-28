@@ -212,7 +212,7 @@ describe('maskRequestPayload & restoreResponse', () => {
     const badCases = [
       { model: '', messages: [{ role: 'user', content: secretEmail }] },
       { model: 123, messages: [{ role: 'user', content: secretEmail }] },
-      { model: 'gpt-4o-mini', stream: true, messages: [{ role: 'user', content: secretEmail }] },
+      { model: 'gpt-4o-mini', stream: 'yes', messages: [{ role: 'user', content: secretEmail }] },
       { model: 'gpt-4o-mini', tools: [], messages: [{ role: 'user', content: secretEmail }] },
       { model: 'gpt-4o-mini', temperature: 'hot', messages: [{ role: 'user', content: secretEmail }] },
       { model: 'gpt-4o-mini', stop: { bad: secretEmail }, messages: [{ role: 'user', content: 'hi' }] },

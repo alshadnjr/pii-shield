@@ -1,9 +1,14 @@
 import 'dotenv/config';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
-import { MaskError, maskRequestPayload } from './mask.js';
+import { PII_TYPES } from './detectors/index.js';
+import { MaskError, collectTexts, maskRequestPayload } from './mask.js';
+import { createNameFinder } from './names.js';
+import { buildPreview } from './preview.js';
+import { createChunkRestorer, readEventStream } from './stream.js';
 
 /**
  * @typedef {import('express').Express} ExpressApp
@@ -19,6 +24,10 @@ import { MaskError, maskRequestPayload } from './mask.js';
  * @property {string} [staticDir]
  * @property {string[]} [allowedHosts] extra host names accepted besides localhost
  * @property {boolean} [explainPlaceholders]
+ * @property {string[]} [disabledTypes] data types that are not masked
+ * @property {string} [nameModel] local model that finds names and addresses; empty means off
+ * @property {string} [nameModelUrl]
+ * @property {number} [nameModelTimeoutMs]
  */
 
 export const DEFAULT_HOST = '127.0.0.1';
@@ -26,7 +35,8 @@ const DEFAULT_PORT = 3000;
 const DEFAULT_UPSTREAM_URL = 'https://api.openai.com';
 const DEFAULT_MAX_BODY_SIZE = '1mb';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30000;
-const DEFAULT_PREVIEW_MODEL = 'gpt-4o-mini';
+const DEFAULT_NAME_MODEL_URL = 'http://127.0.0.1:11434';
+const DEFAULT_NAME_MODEL_TIMEOUT_MS = 60000;
 const MAX_REQUEST_URL_LENGTH = 2048;
 const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
 const CONTENT_SECURITY_POLICY = [
@@ -61,6 +71,30 @@ const SAFE_UPSTREAM_CODES = new Set([
   'unsupported_parameter',
   'unsupported_value',
 ]);
+
+/**
+ * @param {string} [list]
+ * @returns {string[]}
+ */
+function splitList(list = '') {
+  return list
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Checks type names, so a spelling mistake is an error and not a silently ignored setting.
+ * @param {unknown} names
+ * @returns {import('./detectors/index.js').PiiType[]}
+ */
+function parseTypes(names) {
+  const types = Array.isArray(names) ? names.map((name) => String(name).toUpperCase()) : null;
+  if (!types || types.some((type) => !PII_TYPES.some((known) => known === type))) {
+    throw new MaskError(`Unknown data type. Use only: ${PII_TYPES.join(', ')}.`, 400);
+  }
+  return /** @type {import('./detectors/index.js').PiiType[]} */ (types);
+}
 
 class UpstreamError extends MaskError {
   /**
@@ -477,14 +511,107 @@ export function createApp(options = {}) {
     options.upstreamTimeoutMs ??
     (Number(process.env.UPSTREAM_TIMEOUT_MS) || DEFAULT_UPSTREAM_TIMEOUT_MS);
   const fetchImpl = options.fetchImpl || globalThis.fetch;
-  const allowedHosts =
-    options.allowedHosts ??
-    (process.env.ALLOWED_HOSTS || '')
-      .split(',')
-      .map((host) => host.trim())
-      .filter(Boolean);
+  const allowedHosts = options.allowedHosts ?? splitList(process.env.ALLOWED_HOSTS);
   const explainPlaceholders =
     options.explainPlaceholders ?? process.env.EXPLAIN_PLACEHOLDERS !== 'false';
+  const disabledTypes = parseTypes(options.disabledTypes ?? splitList(process.env.DISABLED_TYPES));
+  const nameModel = options.nameModel ?? process.env.NAME_MODEL?.trim();
+  const findNames = nameModel
+    ? createNameFinder({
+        model: nameModel,
+        baseUrl: options.nameModelUrl || process.env.NAME_MODEL_URL || DEFAULT_NAME_MODEL_URL,
+        timeoutMs:
+          options.nameModelTimeoutMs ??
+          (Number(process.env.NAME_MODEL_TIMEOUT_MS) || DEFAULT_NAME_MODEL_TIMEOUT_MS),
+      })
+    : null;
+
+  /**
+   * @param {string[]} texts
+   * @param {string[]} offTypes
+   * @param {AbortSignal} signal
+   */
+  async function findKnownValues(texts, offTypes, signal) {
+    const isOff = offTypes.includes('PERSON_NAME') && offTypes.includes('ADDRESS');
+    return findNames && !isOff ? findNames(texts, signal) : [];
+  }
+
+  /**
+   * Calls the model server. Headers are built from scratch, so caller headers never leak.
+   * @param {ExpressRequest} req
+   * @param {string} url
+   * @param {AbortSignal} signal
+   * @param {Record<string, any>} [body]
+   * @returns {Promise<Response>}
+   */
+  async function callUpstream(req, url, signal, body) {
+    /** @type {Record<string, string>} */
+    const headers = body ? { 'Content-Type': 'application/json' } : {};
+    const authHeader = req.get('authorization');
+    if (typeof authHeader === 'string' && authHeader.trim()) headers.Authorization = authHeader;
+
+    let upstreamRes;
+    try {
+      upstreamRes = await fetchImpl(url, {
+        method: body ? 'POST' : 'GET',
+        headers,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: 'manual',
+        signal,
+      });
+    } catch {
+      throw new MaskError('Upstream request failed.', 502);
+    }
+    if (
+      upstreamRes.type === 'opaqueredirect' ||
+      (upstreamRes.status >= 300 && upstreamRes.status < 400)
+    ) {
+      throw new MaskError('Upstream redirects are not permitted.', 502);
+    }
+    if (!upstreamRes.ok) throw await toUpstreamError(upstreamRes);
+    return upstreamRes;
+  }
+
+  /**
+   * Runs a handler with one abort signal for the whole exchange: it fires when the caller leaves
+   * (so a model call does not keep running and costing money) or when the model is silent too long.
+   * @param {(req: ExpressRequest, res: ExpressResponse, signal: AbortSignal, startTimer: () => void) => Promise<void>} handler
+   * @returns {import('express').RequestHandler}
+   */
+  function withUpstreamLimits(handler) {
+    return async (req, res, next) => {
+      const controller = new AbortController();
+      let timedOut = false;
+      /** @type {NodeJS.Timeout | undefined} */
+      let timer;
+      const startTimer = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, upstreamTimeoutMs);
+      };
+      res.once('close', () => {
+        if (!res.writableFinished) controller.abort();
+      });
+      try {
+        await handler(req, res, controller.signal, startTimer);
+      } catch (err) {
+        if (res.destroyed) return;
+        const error = timedOut ? new MaskError('Upstream request timed out.', 504) : err;
+        if (!res.headersSent) {
+          next(error);
+          return;
+        }
+        // The status is already sent, so the error must travel inside the stream
+        const message =
+          error instanceof MaskError ? error.message : 'The model stream broke before it ended.';
+        res.end(`data: ${JSON.stringify({ error: { message, type: 'proxy_error' } })}\n\n`);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+  }
 
   const app = express();
   app.disable('x-powered-by');
@@ -509,144 +636,87 @@ export function createApp(options = {}) {
 
   // Local-only playground preview endpoint: never sets CORS headers, never calls upstream,
   // requires no API key, and never logs or persists caller inputs.
-  app.post('/api/preview', requireJsonContentType, jsonParser, (req, res, next) => {
-    try {
-      if (
-        !isPlainObject(req.body) ||
-        typeof req.body.prompt !== 'string' ||
-        !req.body.prompt.trim()
-      ) {
-        throw new MaskError('Invalid "prompt" field; expected non-empty string.', 400);
-      }
+  app.post(
+    '/api/preview',
+    requireJsonContentType,
+    jsonParser,
+    withUpstreamLimits(async (req, res, signal) => {
+      const { prompt, disabledTypes: chosenTypes } = isPlainObject(req.body) ? req.body : {};
+      const offTypes = chosenTypes === undefined ? disabledTypes : parseTypes(chosenTypes);
+      const knownValues =
+        typeof prompt === 'string' ? await findKnownValues([prompt], offTypes, signal) : [];
+      res
+        .status(200)
+        .json(buildPreview(prompt, { explainPlaceholders, disabledTypes: offTypes, knownValues }));
+    })
+  );
 
-      const original = req.body.prompt;
-      const { maskedBody, restoreResponse, countsByType, totalMasked, placeholders } =
-        maskRequestPayload(
-          {
-            model: DEFAULT_PREVIEW_MODEL,
-            messages: [{ role: 'user', content: original }],
-          },
-          { explainPlaceholders }
-        );
-
-      // The user turn is last: a system note about placeholders may stand before it
-      const maskedPrompt = maskedBody.messages.at(-1).content;
-
-      const simulatedMaskedReply =
-        placeholders.length > 0
-          ? `Processed request locally with placeholders: ${placeholders.join(', ')}.`
-          : 'Nothing was masked. PII Shield can miss private data, so check the text yourself.';
-
-      const restoredSim = restoreResponse({
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: 'assistant',
-              content: simulatedMaskedReply,
-            },
-            finish_reason: 'stop',
-          },
-        ],
-      });
-
-      const restoredReplyText =
-        typeof restoredSim.choices?.[0]?.message?.content === 'string'
-          ? restoredSim.choices[0].message.content
-          : simulatedMaskedReply;
-
-      res.status(200).json({
-        original,
-        maskedPrompt,
-        upstreamPayload: maskedBody,
-        simulatedReply: {
-          masked: simulatedMaskedReply,
-          restored: restoredReplyText,
-        },
-        countsByType,
-        totalMasked,
-        placeholders,
-      });
-    } catch (err) {
-      next(err);
-    }
+  app.get('/api/settings', (_req, res) => {
+    res.status(200).json({ types: PII_TYPES, disabledTypes, findsNames: findNames !== null });
   });
 
-  app.post('/v1/chat/completions', requireJsonContentType, jsonParser, async (req, res, next) => {
-    const controller = new AbortController();
-    let timedOut = false;
-    /** @type {NodeJS.Timeout | undefined} */
-    let timer;
-    // Stop the model call when the caller leaves, so it does not keep running and costing money
-    res.once('close', () => {
-      if (!res.writableFinished) controller.abort();
-    });
+  app.get(
+    '/v1/models',
+    withUpstreamLimits(async (req, res, signal, startTimer) => {
+      startTimer();
+      const url = upstreamEndpoint.replace(/chat\/completions$/, 'models');
+      const upstreamRes = await callUpstream(req, url, signal);
+      const list = await upstreamRes.json().catch(() => null);
+      if (!isPlainObject(list) || !Array.isArray(list.data)) {
+        throw new MaskError('Upstream returned an unexpected response structure.', 502);
+      }
+      const data = list.data
+        .filter((model) => isPlainObject(model) && typeof model.id === 'string')
+        .map(({ id, created, owned_by }) => ({ id, object: 'model', created, owned_by }));
+      res.status(200).json({ object: 'list', data });
+    })
+  );
 
-    try {
-      const { maskedBody, restoreResponse, restoreText, droppedFields } = maskRequestPayload(
-        req.body,
-        { explainPlaceholders }
-      );
+  app.post(
+    '/v1/chat/completions',
+    requireJsonContentType,
+    jsonParser,
+    withUpstreamLimits(async (req, res, signal, startTimer) => {
+      const knownValues = await findKnownValues(collectTexts(req.body), disabledTypes, signal);
+      const { maskedBody, restoreResponse, restoreText, createStreamRestorer, droppedFields } =
+        maskRequestPayload(req.body, { explainPlaceholders, disabledTypes, knownValues });
       if (droppedFields.length > 0) {
         res.set('X-PII-Shield-Dropped-Fields', droppedFields.join(', '));
       }
 
-      // Build upstream headers strictly from scratch so caller headers never leak.
-      /** @type {Record<string, string>} */
-      const upstreamHeaders = {
-        'Content-Type': 'application/json',
-      };
-      const authHeader = req.get('authorization');
-      if (typeof authHeader === 'string' && authHeader.trim()) {
-        upstreamHeaders.Authorization = authHeader;
-      }
+      // Covers the whole reply, because a model can also stall half way through the body
+      startTimer();
+      const upstreamRes = await callUpstream(req, upstreamEndpoint, signal, maskedBody);
 
-      // The limit covers the whole reply, because a model can also stall half way through the body
-      timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, upstreamTimeoutMs);
-
-      let upstreamRes;
-      try {
-        upstreamRes = await fetchImpl(upstreamEndpoint, {
-          method: 'POST',
-          headers: upstreamHeaders,
-          body: JSON.stringify(maskedBody),
-          redirect: 'manual',
-          signal: controller.signal,
+      if (!maskedBody.stream) {
+        const upstreamJson = await upstreamRes.json().catch(() => {
+          throw new MaskError('Upstream returned invalid JSON.', 502);
         });
-      } catch {
-        throw new MaskError('Upstream request failed.', 502);
+        res
+          .status(200)
+          .json(sanitizeAndRestoreResponse(upstreamJson, restoreResponse, restoreText));
+        return;
       }
 
-      if (
-        upstreamRes.type === 'opaqueredirect' ||
-        (upstreamRes.status >= 300 && upstreamRes.status < 400)
-      ) {
-        throw new MaskError('Upstream redirects are not permitted.', 502);
+      if (!upstreamRes.body || !/event-stream/.test(upstreamRes.headers.get('content-type') ?? '')) {
+        throw new MaskError('Upstream did not return a stream.', 502);
       }
-
-      if (!upstreamRes.ok) {
-        throw await toUpstreamError(upstreamRes);
+      res.status(200).set({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      const { restore, hasFinished } = createChunkRestorer(createStreamRestorer, sanitizeUsage);
+      for await (const chunk of readEventStream(upstreamRes.body)) {
+        // A long answer is fine while it keeps coming; only silence counts as a timeout
+        startTimer();
+        if (!res.write(`data: ${JSON.stringify(restore(chunk))}\n\n`)) {
+          await once(res, 'drain', { signal });
+        }
       }
-
-      let upstreamJson;
-      try {
-        upstreamJson = await upstreamRes.json();
-      } catch {
-        throw new MaskError('Upstream returned invalid JSON.', 502);
-      }
-
-      const safeResponse = sanitizeAndRestoreResponse(upstreamJson, restoreResponse, restoreText);
-      res.status(200).json(safeResponse);
-    } catch (err) {
-      if (res.destroyed) return;
-      next(timedOut ? new MaskError('Upstream request timed out.', 504) : err);
-    } finally {
-      clearTimeout(timer);
-    }
-  });
+      if (!hasFinished()) throw new Error('No finish reason');
+      res.end('data: [DONE]\n\n');
+    })
+  );
 
   app.use((req, res, next) => {
     const uriIssue = inspectRequestUrlSafety(req.originalUrl);

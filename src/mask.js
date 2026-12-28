@@ -8,11 +8,18 @@ import { normalizeText } from './detectors/normalize.js';
  *
  * @typedef {object} MaskOptions
  * @property {(text: string) => PiiMatch[]} [detector]
+ * @property {PiiType[]} [disabledTypes]
+ * @property {Array<{ type: PiiType, value: string }>} [knownValues]
  * @property {boolean} [explainPlaceholders] add a system note that tells the model what placeholders are
+ *
+ * @typedef {object} StreamRestorer
+ * @property {(chunk: string) => string} push returns the text that is safe to send now
+ * @property {() => string} flush returns the rest when the stream ends
  *
  * @typedef {object} MaskResult
  * @property {Record<string, any>} maskedBody
  * @property {(text: string) => string} restoreText
+ * @property {() => StreamRestorer} createStreamRestorer one per streamed text
  * @property {(responseBody: Record<string, any>) => Record<string, any>} restoreResponse
  * @property {number} placeholderCount
  * @property {PiiCountsByType} countsByType
@@ -37,6 +44,7 @@ const FORWARDED_FIELDS = new Set([
   'frequency_penalty',
   'seed',
   'stream',
+  'stream_options',
 ]);
 // Only these names may be repeated back to the caller; any other name could itself be private
 const KNOWN_DROPPED_FIELDS = new Set([
@@ -49,7 +57,6 @@ const KNOWN_DROPPED_FIELDS = new Set([
   'metadata',
   'user',
   'service_tier',
-  'stream_options',
   'parallel_tool_calls',
   'modalities',
   'audio',
@@ -140,6 +147,9 @@ function identityKey(type, value) {
     const digits = plain.replace(/\D/g, '').replace(/^(?:0{0,2}91|0)(?=[6-9]\d{9}$)/, '');
     return `${type}:${digits}`;
   }
+  if (type === 'PERSON_NAME' || type === 'ADDRESS') {
+    return `${type}:${plain.toLowerCase().replace(/\s+/g, ' ')}`;
+  }
   if (type === 'CREDIT_CARD' || type === 'AADHAAR' || type === 'PAN') {
     return `${type}:${plain.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}`;
   }
@@ -165,18 +175,19 @@ function isJsonDocument(text) {
  * private data is refused.
  * @param {unknown} value
  * @param {(text: string) => string} maskString
+ * @param {(text: string) => PiiMatch[]} detect
  * @returns {unknown}
  */
-function maskJsonStrings(value, maskString) {
+function maskJsonStrings(value, maskString, detect) {
   if (typeof value === 'string') return maskString(value);
-  if (Array.isArray(value)) return value.map((item) => maskJsonStrings(item, maskString));
+  if (Array.isArray(value)) return value.map((item) => maskJsonStrings(item, maskString, detect));
   if (!isPlainObject(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => {
-      if (detectPii(key).length > 0) {
+      if (detect(key).length > 0) {
         throw new MaskError('Invalid "response_format" field; a key contains personal data.', 400);
       }
-      return [key, maskJsonStrings(item, maskString)];
+      return [key, maskJsonStrings(item, maskString, detect)];
     })
   );
 }
@@ -214,13 +225,8 @@ function validateAndCollectReserved(body) {
     throw new MaskError('Request body must be a JSON object.', 400);
   }
 
-  if (body.stream !== undefined) {
-    if (typeof body.stream !== 'boolean') {
-      throw new MaskError('Invalid "stream" field; expected boolean.', 400);
-    }
-    if (body.stream === true) {
-      throw new MaskError('Streaming is not supported by PII Shield.', 400);
-    }
+  if (body.stream !== undefined && typeof body.stream !== 'boolean') {
+    throw new MaskError('Invalid "stream" field; expected boolean.', 400);
   }
 
   if (
@@ -340,13 +346,13 @@ function validateAndCollectReserved(body) {
  * placeholders stay unchanged. Also accepts the small spelling changes models make.
  * @param {string} text
  * @param {Map<string, string>} placeholderToValue
+ * @param {boolean} [isJson] whether text is, or is part of, a JSON document
  * @returns {string}
  */
-export function restoreText(text, placeholderToValue) {
+export function restoreText(text, placeholderToValue, isJson = isJsonDocument(text)) {
   if (typeof text !== 'string' || !text || !placeholderToValue || placeholderToValue.size === 0) {
     return text;
   }
-  const isJson = isJsonDocument(text);
   const pattern = new RegExp(
     `${PLACEHOLDER_VARIANT_REGEX.source}|${BARE_PLACEHOLDER_REGEX.source}`,
     'gi'
@@ -358,6 +364,35 @@ export function restoreText(text, placeholderToValue) {
     // Inside a JSON reply, a value with a quote or line break must stay valid JSON
     return isJson ? JSON.stringify(value).slice(1, -1) : value;
   });
+}
+
+// Text at the end of a chunk that later chunks could still turn into a placeholder:
+// an open bracket such as "[EMAI", or an unfinished word such as "EMAIL_1" (maybe EMAIL_12)
+const UNFINISHED_TAIL_REGEX =
+  /(?:\\?\[[ A-Za-z_\\-]{0,24}\d{0,9} ?\\?|[A-Za-z0-9_\\]{1,64})$/;
+
+/**
+ * Restores placeholders in text that arrives in pieces, holding back only an unfinished tail.
+ * @param {Map<string, string>} placeholderToValue
+ * @param {boolean} isJson
+ * @returns {StreamRestorer}
+ */
+function createRestorer(placeholderToValue, isJson) {
+  let pending = '';
+  return {
+    push(chunk) {
+      pending += chunk;
+      const held = placeholderToValue.size > 0 ? UNFINISHED_TAIL_REGEX.exec(pending) : null;
+      const ready = held ? pending.slice(0, held.index) : pending;
+      pending = pending.slice(ready.length);
+      return restoreText(ready, placeholderToValue, isJson);
+    },
+    flush() {
+      const rest = restoreText(pending, placeholderToValue, isJson);
+      pending = '';
+      return rest;
+    },
+  };
 }
 
 /**
@@ -390,7 +425,9 @@ function withPlaceholderNote(messages, placeholders) {
  * @returns {MaskResult}
  */
 export function maskRequestPayload(body, options = {}) {
-  const detector = options.detector || detectPii;
+  const { disabledTypes, knownValues } = options;
+  const detector =
+    options.detector || ((text) => detectPii(text, { disabledTypes, knownValues }));
   const reservedTokens = validateAndCollectReserved(body);
 
   /** @type {Map<string, string>} */
@@ -575,6 +612,9 @@ export function maskRequestPayload(body, options = {}) {
   }
   if (body.seed !== undefined) maskedBody.seed = body.seed;
   if (body.stream !== undefined) maskedBody.stream = body.stream;
+  if (body.stream && isPlainObject(body.stream_options)) {
+    maskedBody.stream_options = { include_usage: body.stream_options.include_usage === true };
+  }
   if (REASONING_EFFORTS.has(body.reasoning_effort)) {
     maskedBody.reasoning_effort = body.reasoning_effort;
   }
@@ -585,7 +625,7 @@ export function maskRequestPayload(body, options = {}) {
     } else if (format.type === 'json_schema' && isPlainObject(format.json_schema)) {
       maskedBody.response_format = {
         type: 'json_schema',
-        json_schema: maskJsonStrings(format.json_schema, maskString),
+        json_schema: maskJsonStrings(format.json_schema, maskString, detectSafely),
       };
     }
   }
@@ -643,6 +683,11 @@ export function maskRequestPayload(body, options = {}) {
   return {
     maskedBody,
     restoreText: (text) => restoreText(text, placeholderToValue),
+    createStreamRestorer: () =>
+      createRestorer(
+        placeholderToValue,
+        maskedBody.response_format !== undefined && maskedBody.response_format.type !== 'text'
+      ),
     restoreResponse,
     placeholderCount: placeholderToValue.size,
     countsByType,
@@ -650,4 +695,21 @@ export function maskRequestPayload(body, options = {}) {
     placeholders: Array.from(placeholderToValue.keys()),
     droppedFields,
   };
+}
+
+/**
+ * Lists every text in a valid request that maskRequestPayload would mask.
+ * @param {Record<string, any>} body
+ * @returns {string[]}
+ */
+export function collectTexts(body) {
+  validateAndCollectReserved(body);
+  /** @type {string[]} */
+  const texts = [];
+  for (const { name, content } of body.messages) {
+    if (name) texts.push(name);
+    if (typeof content === 'string') texts.push(content);
+    if (Array.isArray(content)) texts.push(content.map((part) => part.text).join(''));
+  }
+  return texts.concat(body.stop ?? []);
 }

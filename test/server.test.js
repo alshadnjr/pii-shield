@@ -316,7 +316,7 @@ describe('PII Shield HTTP server', () => {
     }
   });
 
-  it('rejects bad JSON, unsupported content types, oversized payloads, streaming, and tool calls with zero upstream calls and no leaks', async () => {
+  it('rejects bad JSON, unsupported content types, oversized payloads, and tool calls with zero upstream calls and no leaks', async () => {
     const fakeEmail = 'leak-check-44@example.com';
     const fakeKey = 'Bearer fake-secret-bearer-777';
     const app = createApp({ upstreamUrl: upstreamBaseUrl, maxBodySize: 200 });
@@ -359,19 +359,7 @@ describe('PII Shield HTTP server', () => {
       const b3Text = await r3.text();
       expect(b3Text).not.toContain(fakeEmail);
 
-      // 4. Streaming rejected
-      const r4 = await fetch(`${baseUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          stream: true,
-          messages: [{ role: 'user', content: fakeEmail }],
-        }),
-      });
-      expect(r4.status).toBe(400);
-
-      // 5. Tool calls rejected
+      // 4. Tool calls rejected
       const r5 = await fetch(`${baseUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: fakeKey },
@@ -383,7 +371,7 @@ describe('PII Shield HTTP server', () => {
       });
       expect(r5.status).toBe(400);
 
-      // 6. Invalid model type rejected
+      // 5. Invalid model type rejected
       const r6 = await fetch(`${baseUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: fakeKey },

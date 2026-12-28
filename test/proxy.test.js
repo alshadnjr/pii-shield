@@ -1,29 +1,9 @@
 import http from 'node:http';
 import { afterEach, expect, it } from 'vitest';
 import { createApp } from '../src/server.js';
+import { closeServers, listen } from './helpers.js';
 
-/** @type {http.Server[]} */
-let servers = [];
-
-/**
- * @param {http.RequestListener} listener
- * @returns {Promise<string>}
- */
-async function listen(listener) {
-  const server = http.createServer(listener);
-  servers.push(server);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-  const address = /** @type {import('node:net').AddressInfo} */ (server.address());
-  return `http://127.0.0.1:${address.port}`;
-}
-
-afterEach(async () => {
-  for (const server of servers) {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-  }
-  servers = [];
-});
+afterEach(closeServers);
 
 /**
  * @param {string} proxyUrl

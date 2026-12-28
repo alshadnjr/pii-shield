@@ -290,6 +290,37 @@ input {
   margin-top: 2px;
 }
 
+.type-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 0 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.type-list legend {
+  padding: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.type-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.type-option input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .site-footer {
   padding: 0 16px 24px;
   text-align: center;

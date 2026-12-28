@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { expect, test } from '@playwright/test';
+import express from 'express';
 import { SAMPLE_FAKE_PROMPT } from '../web/src/data/samplePrompts.js';
 import { createApp } from '../src/server.js';
 
@@ -298,7 +299,7 @@ test('warns that data may be missed, clears old results on edit, and marks only 
   await expect(page.locator('mark')).toHaveCount(0);
 
   await input.fill('Card 4111 1111 1111 1111 12/27, pay alice@okaxis');
-  await expect(page.getByRole('heading', { name: 'Text changed' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Text or settings changed' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Simulated reply' })).toHaveCount(0);
 
   await inspect.click();
@@ -309,4 +310,58 @@ test('warns that data may be missed, clears old results on edit, and marks only 
   expect(guards.externalRequests).toEqual([]);
   expect(guards.consoleErrors).toEqual([]);
   expect(guards.failedRequests).toEqual([]);
+});
+
+test('data type switches change the preview and stay usable by keyboard', async ({ page }) => {
+  const guards = attachTelemetryGuards(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(baseUrl, { waitUntil: 'networkidle' });
+  await page.getByLabel('Prompt text (use fake data only)').fill('9876543210 a@example.com');
+  await page.getByRole('button', { name: 'Inspect & Mask' }).click();
+  await expect(page.locator('mark').first()).toHaveText('[PHONE_1]');
+
+  await page.getByText(/Data types to hide \(16 of 16 on\)/).click();
+  await page.getByRole('checkbox', { name: 'PHONE' }).focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('heading', { name: 'Text or settings changed' })).toBeVisible();
+  await expect(page.getByText('DISABLED_TYPES=PHONE')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Inspect & Mask' }).click();
+  await expect(page.locator('mark').first()).toHaveText('[EMAIL_1]');
+  await expect(page.locator('mark', { hasText: 'PHONE' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(guards.consoleErrors).toEqual([]);
+  expect(guards.failedRequests).toEqual([]);
+});
+
+test('public demo masks inside the browser and sends nothing', async ({ page }) => {
+  // Served from a sub-folder, as GitHub Pages does. Needs "npm run build:demo" first.
+  const demoApp = express();
+  demoApp.use('/pii-shield', express.static(new URL('../web/dist-demo', import.meta.url).pathname));
+  const demoServer = http.createServer(demoApp);
+  await new Promise((resolve) => demoServer.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const { port } = /** @type {import('node:net').AddressInfo} */ (demoServer.address());
+
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const requests = [];
+  page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
+  page.on('pageerror', (error) => problems.push(error.message));
+  page.on('request', (request) => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
+
+  try {
+    await page.goto(`http://127.0.0.1:${port}/pii-shield/`, { waitUntil: 'networkidle' });
+    await expect(page.getByText('Live Demo')).toBeVisible();
+    await page.getByRole('button', { name: 'Load sample data' }).click();
+    await expect(page.locator('mark').first()).toHaveText('[EMAIL_1]');
+    await expect(page.locator('.reply-subpanel').nth(1)).toContainText('alice.fake@example.com');
+    expect(requests.filter((line) => !line.startsWith('GET /pii-shield/'))).toEqual([]);
+    expect(requests.join()).not.toContain('api');
+    expect(problems).toEqual([]);
+  } finally {
+    await page.close();
+    demoServer.closeAllConnections();
+    demoServer.close();
+  }
 });

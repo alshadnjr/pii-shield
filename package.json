@@ -1,6 +1,6 @@
 {
   "name": "pii-shield",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Privacy proxy that detects and masks personal data before prompts reach AI models.",
   "type": "module",
   "private": true,
@@ -16,6 +16,7 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "build": "node --check src/server.js && node --check src/mask.js && node --check scripts/demo.js && npm --workspace=web run build",
+    "build:demo": "npm --workspace=web run build:demo",
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test"

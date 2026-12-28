@@ -10,6 +10,8 @@ export function PrivacyNoticeDialog({ isOpen, onClose }) {
   const closeButtonRef = useRef(null);
   /** @type {import('react').RefObject<HTMLElement | null>} */
   const previousFocusRef = useRef(null);
+  /** @type {import('react').RefObject<HTMLDivElement | null>} */
+  const panelRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -22,6 +24,17 @@ export function PrivacyNoticeDialog({ isOpen, onClose }) {
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      // Keep keyboard focus inside the dialog while it is open
+      const controls = [...panelRef.current.querySelectorAll('button, a[href]')];
+      const edge = event.shiftKey ? controls[0] : controls[controls.length - 1];
+      const target = event.shiftKey ? controls[controls.length - 1] : controls[0];
+      const isOutside = !panelRef.current.contains(document.activeElement);
+      if (isOutside || document.activeElement === edge) {
+        event.preventDefault();
+        if (target instanceof HTMLElement) target.focus();
       }
     };
 
@@ -43,6 +56,7 @@ export function PrivacyNoticeDialog({ isOpen, onClose }) {
       }}
     >
       <div
+        ref={panelRef}
         className="modal-panel"
         role="dialog"
         aria-modal="true"

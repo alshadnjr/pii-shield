@@ -1,6 +1,5 @@
+import { WarningCircle } from '@phosphor-icons/react';
 import { MaskedText } from './MaskedText.jsx';
-
-/** @typedef {'EMAIL' | 'PHONE' | 'AADHAAR' | 'PAN' | 'CREDIT_CARD'} PiiType */
 
 /**
  * @typedef {object} PreviewResponseData
@@ -8,16 +7,17 @@ import { MaskedText } from './MaskedText.jsx';
  * @property {string} maskedPrompt
  * @property {Record<string, unknown>} upstreamPayload
  * @property {{ masked: string, restored: string }} simulatedReply
- * @property {Record<PiiType, number>} countsByType
+ * @property {Record<string, number>} countsByType
  * @property {number} totalMasked
+ * @property {string[]} placeholders
  */
 
-/** @type {PiiType[]} */
+/** Always shown; other types appear when they are found. */
 const TYPE_ORDER = ['EMAIL', 'PHONE', 'AADHAAR', 'PAN', 'CREDIT_CARD'];
 
 /**
  * Renders the counts summary, original vs upstream diff panes, and simulated reply panel.
- * @param {{ status: 'empty' | 'loading' | 'ready' | 'error', data: PreviewResponseData | null }} props
+ * @param {{ status: 'empty' | 'stale' | 'loading' | 'ready' | 'error', data: PreviewResponseData | null }} props
  */
 export function InspectionResults({ status, data }) {
   if (status === 'loading') {
@@ -58,23 +58,40 @@ export function InspectionResults({ status, data }) {
   if (!data) {
     return (
       <section className="empty-state" aria-label="Inspection preview placeholder">
-        <h2 className="empty-title">No prompt inspected yet</h2>
+        <h2 className="empty-title">
+          {status === 'stale' ? 'Text changed' : 'No prompt inspected yet'}
+        </h2>
         <p className="empty-copy">
-          Enter sample text above or select Load sample data to preview detected tokens, the
-          sanitized payload, and local round-trip restoration without calling any external model.
+          {status === 'stale'
+            ? 'Select Inspect & Mask to check the new text.'
+            : 'Enter sample text above or select Load sample data to preview detected tokens, the sanitized payload, and local round-trip restoration without calling any external model.'}
         </p>
       </section>
     );
   }
 
+  const types = [
+    ...TYPE_ORDER,
+    ...Object.keys(data.countsByType).filter((type) => !TYPE_ORDER.includes(type)),
+  ];
+
   return (
     <section className="results-region" aria-label="Inspection output">
+      <p className="coverage-note">
+        <WarningCircle size={18} aria-hidden="true" />
+        <span>
+          {data.totalMasked === 0 ? <strong>Nothing was masked. </strong> : null}
+          Some private data may be missed. Names and addresses are never masked. Read the text under
+          &quot;What the model receives&quot; before you trust it.
+        </span>
+      </p>
+
       <div className="counts-strip" role="region" aria-label="Masked counts by type">
         <div className="count-cell count-cell-total">
           <span className="count-label">TOTAL</span>
           <span className="count-value">{data.totalMasked}</span>
         </div>
-        {TYPE_ORDER.map((type) => (
+        {types.map((type) => (
           <div key={type} className="count-cell">
             <span className="count-label">{type}</span>
             <span className="count-value">{data.countsByType[type] ?? 0}</span>
@@ -99,7 +116,7 @@ export function InspectionResults({ status, data }) {
             <span className="pane-meta">POST /v1/chat/completions</span>
           </header>
           <div className="pane-body">
-            <MaskedText text={data.maskedPrompt} />
+            <MaskedText text={data.maskedPrompt} placeholders={data.placeholders} />
             <details className="payload-details">
               <summary className="payload-summary">View allowlisted JSON body</summary>
               <pre className="payload-json">{JSON.stringify(data.upstreamPayload, null, 2)}</pre>
@@ -118,7 +135,7 @@ export function InspectionResults({ status, data }) {
             <div className="reply-subpanel">
               <h3 className="reply-subtitle">Masked upstream reply</h3>
               <p className="reply-caption">Placeholders emitted before local restoration</p>
-              <MaskedText text={data.simulatedReply.masked} />
+              <MaskedText text={data.simulatedReply.masked} placeholders={data.placeholders} />
             </div>
             <div className="reply-subpanel reply-subpanel-restored">
               <h3 className="reply-subtitle">Restored reply to caller</h3>

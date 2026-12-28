@@ -8,7 +8,7 @@ Local OpenAI-compatible privacy proxy that masks personal identifiers in prompts
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-20.19%2B%20%7C%2022.13%2B%20%7C%2024%2B-444444.svg)](package.json)
 
-[Quick Start](#quick-start) · [Playground](#playground) · [API](#api-reference) · [Security](#security-and-privacy-model) · [Limitations](#limitations)
+**[Live Demo](https://alshadnjr.github.io/pii-shield/)** · [Quick Start](#quick-start) · [Playground](#playground) · [API](#api-reference) · [Security](#security-and-privacy-model) · [Limitations](#limitations)
 
 <br />
 
@@ -185,7 +185,7 @@ npm start
 # Open http://127.0.0.1:3000
 ```
 
-**Browser-only demo:** `npm run build:demo` writes `web/dist-demo/`, a static page that runs the same masking code inside the browser and sends nothing. The manual `Publish demo` workflow can put it on GitHub Pages.
+**Browser-only demo:** `npm run build:demo` writes `web/dist-demo/`, a static page that runs the same masking code inside the browser and sends nothing. The [live demo](https://alshadnjr.github.io/pii-shield/) is this page; the manual `Publish demo` workflow updates it.
 
 **Vite hot-reload dev mode (two terminals):**
 

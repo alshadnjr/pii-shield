@@ -10,7 +10,10 @@ import {
 } from '@phosphor-icons/react';
 import { IS_DEMO, inspectPrompt, loadSettings } from './api.js';
 import { InspectionResults } from './components/InspectionResults.jsx';
+import { Logo } from './components/Logo.jsx';
 import { PrivacyNoticeDialog } from './components/PrivacyNoticeDialog.jsx';
+import { SetupGuide } from './components/SetupGuide.jsx';
+import { Story } from './components/Story.jsx';
 import { TypeSwitches } from './components/TypeSwitches.jsx';
 import { SAMPLE_FAKE_PROMPT } from './data/samplePrompts.js';
 
@@ -42,6 +45,8 @@ export function App() {
   const [disabledTypes, setDisabledTypes] = useState(/** @type {string[] | undefined} */ (undefined));
   // Counts edits and inspections, so a slow answer for older text is ignored
   const inspectionId = useRef(0);
+  /** @type {import('react').RefObject<HTMLDivElement | null>} */
+  const resultsRef = useRef(null);
 
   useEffect(() => {
     loadSettings().then(
@@ -52,6 +57,16 @@ export function App() {
       () => setErrorMessage('Could not load the settings of the local server.')
     );
   }, []);
+
+  // The answer can be below the first screen, so bring it into view
+  useEffect(() => {
+    const panel = resultsRef.current;
+    if (status !== 'ready' || !panel) return;
+    if (panel.getBoundingClientRect().top > window.innerHeight * 0.6) {
+      const isCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      panel.scrollIntoView({ behavior: isCalm ? 'auto' : 'smooth', block: 'start' });
+    }
+  }, [status]);
 
   /**
    * @param {string} textToInspect
@@ -130,14 +145,14 @@ export function App() {
 
   return (
     <div className="app-shell" data-theme={theme}>
+      <div className="sunset" aria-hidden="true" />
+      <div className="sunset sunset-end" aria-hidden="true" />
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand-group">
-            <span className="brand-icon" aria-hidden="true">
-              <ShieldCheck size={20} weight="bold" />
-            </span>
-            <h1 className="brand-title">PII Shield</h1>
-            <span className="brand-tag">{IS_DEMO ? 'Live Demo' : 'Local Playground'}</span>
+            <Logo />
+            <span className="brand-title">PII Shield</span>
+            <span className="brand-tag">{IS_DEMO ? 'Live Demo' : 'Local playground'}</span>
           </div>
 
           <div className="topbar-actions">
@@ -163,62 +178,72 @@ export function App() {
       </header>
 
       <main className="main-content">
-        <form className="composer-card" onSubmit={handleSubmit} noValidate>
-          <div className="composer-header">
-            <label htmlFor="prompt-input" className="composer-label">
-              Prompt text (use fake data only)
-            </label>
-            <span className="composer-hint">Ctrl+Enter or Cmd+Enter to inspect</span>
+        <div className="hero">
+          <div>
+            <h1 className="hero-title">Share the prompt, not the private data.</h1>
+            <p className="hero-copy">
+              PII Shield runs on your computer. It swaps emails, phone numbers, cards and IDs for
+              placeholders before a prompt reaches an AI model.
+            </p>
           </div>
 
-          <textarea
-            id="prompt-input"
-            className="prompt-input"
-            value={prompt}
-            onChange={(event) => handleEdit(event.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Paste fake contact or billing text to see what leaves your machine..."
-            rows={4}
-          />
-
-          <div className="composer-actions">
-            <div className="button-row">
-              <button type="submit" className="btn btn-primary" disabled={status === 'loading'}>
-                <ShieldCheck size={18} aria-hidden="true" />
-                <span>{status === 'loading' ? 'Inspecting...' : 'Inspect & Mask'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={handleLoadSample}
-                disabled={status === 'loading'}
-              >
-                <FileText size={18} aria-hidden="true" />
-                <span>Load sample data</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-quiet"
-                onClick={handleClear}
-                disabled={status === 'loading' || (!prompt && !result && !errorMessage)}
-              >
-                <Trash size={18} aria-hidden="true" />
-                <span>Clear</span>
-              </button>
+          <form className="composer-card" onSubmit={handleSubmit} noValidate>
+            <div className="composer-header">
+              <label htmlFor="prompt-input" className="composer-label">
+                Prompt text (use fake data only)
+              </label>
+              <span className="composer-hint">Ctrl or Cmd + Enter</span>
             </div>
-            <span className="char-counter">{prompt.length} chars</span>
-          </div>
 
-          {settings ? (
-            <TypeSwitches
-              settings={settings}
-              disabledTypes={disabledTypes ?? []}
-              onChange={handleTypesChange}
+            <textarea
+              id="prompt-input"
+              className="prompt-input"
+              value={prompt}
+              onChange={(event) => handleEdit(event.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Paste a made-up message with an email, a phone number or a card number."
+              rows={6}
             />
-          ) : null}
-        </form>
 
-        <div aria-live="polite" className="results-region">
+            <div className="composer-actions">
+              <div className="button-row">
+                <button type="submit" className="btn btn-primary" disabled={status === 'loading'}>
+                  <ShieldCheck size={18} aria-hidden="true" />
+                  <span>{status === 'loading' ? 'Inspecting...' : 'Inspect & Mask'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={handleLoadSample}
+                  disabled={status === 'loading'}
+                >
+                  <FileText size={18} aria-hidden="true" />
+                  <span>Load sample data</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  onClick={handleClear}
+                  disabled={status === 'loading' || (!prompt && !result && !errorMessage)}
+                >
+                  <Trash size={18} aria-hidden="true" />
+                  <span>Clear</span>
+                </button>
+              </div>
+              <span className="char-counter">{prompt.length} chars</span>
+            </div>
+
+            {settings ? (
+              <TypeSwitches
+                settings={settings}
+                disabledTypes={disabledTypes ?? []}
+                onChange={handleTypesChange}
+              />
+            ) : null}
+          </form>
+        </div>
+
+        <div aria-live="polite" ref={resultsRef} className="results-panel">
           {errorMessage ? (
             <div className="error-banner" role="alert">
               <WarningCircle size={18} className="error-banner-icon" aria-hidden="true" />
@@ -232,9 +257,13 @@ export function App() {
             findsNames={settings?.findsNames ?? false}
           />
         </div>
+
+        <Story />
+        <SetupGuide />
       </main>
 
       <footer className="site-footer">
+        <span>PII Shield, open source under the MIT licence.</span>
         <a href="https://github.com/alshadnjr/pii-shield#readme" rel="noreferrer">
           Documentation and source on GitHub
         </a>

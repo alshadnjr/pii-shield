@@ -334,6 +334,33 @@ test('data type switches change the preview and stay usable by keyboard', async 
   expect(guards.failedRequests).toEqual([]);
 });
 
+test('a count chip dims the other placeholders, and the setup guide builds the settings', async ({ page }) => {
+  const guards = attachTelemetryGuards(page);
+  await page.goto(baseUrl, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Load sample data' }).click();
+  await page.getByRole('button', { name: /^PHONE/ }).click();
+  await expect(page.locator('mark:not(.token-dim)').first()).toHaveText('[PHONE_1]');
+  await expect(page.locator('mark.token-dim').first()).toHaveText('[EMAIL_1]');
+  await page.getByRole('button', { name: /^All/ }).click();
+  await expect(page.locator('mark.token-dim')).toHaveCount(0);
+
+  const next = page.getByRole('button', { name: 'Continue' });
+  await expect(next).toBeDisabled();
+  await page.getByRole('radio', { name: /Python/ }).check();
+  await next.click();
+  await expect(page.getByRole('heading', { name: 'What should stay readable?' })).toBeFocused();
+  await page.getByRole('checkbox', { name: 'IP addresses' }).check();
+  await next.click();
+  await page.getByRole('radio', { name: /local model/ }).check();
+  await next.click();
+  await expect(page.getByText('DISABLED_TYPES=IP_ADDRESS')).toBeVisible();
+  await expect(page.getByText(/^NAME_MODEL=|NAME_MODEL=gemma4/)).toBeVisible();
+  await expect(page.getByText(/base_url="http:\/\/127\.0\.0\.1:3000\/v1"/)).toBeVisible();
+
+  expect(guards.externalRequests).toEqual([]);
+  expect(guards.consoleErrors).toEqual([]);
+});
+
 test('public demo masks inside the browser and sends nothing', async ({ page }) => {
   // Served from a sub-folder, as GitHub Pages does. Needs "npm run build:demo" first.
   const demoApp = express();

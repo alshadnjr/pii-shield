@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <path d="M16 3 27 7v8c0 7-5 12-11 14C10 27 5 22 5 15V7z" fill="#1a6b52"/>
-  <path d="m11 16 4 4 7-8" fill="none" stroke="#f6f6f3" stroke-width="3"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#2e1f2e"/>
+  <g transform="translate(7.04 7.04) scale(0.78)">
+  <g class="face"><path fill="#d59cc5" d="M32 4 10 11.500V30c0 14.500 9 24.500 22 30z"/>
+  <path fill="#be5ca9" d="M32 4l22 7.500V30c0 14.500-9 24.500-22 30z"/></g>
+  <g class="bar"><path fill="#fdf3f3" d="M5 21h54a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V23a2 2 0 0 1 2-2z"/></g>
+  </g>
 </svg>

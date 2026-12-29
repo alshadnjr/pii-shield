@@ -12,57 +12,26 @@ Studied three developer tools strictly for layout hierarchy, information density
 2. **Linear:** Off-white and charcoal surface steps, calm typography, `tabular-nums` alignment for counts, and distraction-free focus states.
 3. **Raycast:** Keyboard-first submission (`Ctrl/Cmd + Enter`), grouped compact action bars, and predictable hit targets.
 
-## 3. Visual Tokens & Constraints
+## 3. Visual Tokens
 
-- **Fonts (100% self-hosted via npm `@fontsource` packages):**
-  - Sans: `'IBM Plex Sans', sans-serif` (`@fontsource/ibm-plex-sans`)
-  - Mono: `'IBM Plex Mono', monospace` (`@fontsource/ibm-plex-mono`)
-- **Icons (100% self-hosted SVG components):**
-  - `@phosphor-icons/react` (no Lucide icons, no emojis, no remote icon fonts).
-- **Light Theme (Warm Off-White):**
-  - `--bg-canvas`: `#F6F6F3` (never `#FFFFFF`)
-  - `--bg-surface`: `#EFEFEA`
-  - `--bg-elevated`: `#FAF9F6`
-  - `--border-hairline`: `#D4D5CD`
-  - `--text-primary`: `#161816`
-  - `--text-secondary`: `#50534C`
-  - `--accent`: `#1A6B52` (`--accent-hover`: `#145541`, `--accent-ink`: `#F6F6F3`)
-  - `--danger`: `#9E2A2B`, `--danger-bg`: `#F7ECEC`
-- **Dark Theme (Charcoal):**
-  - `--bg-canvas`: `#131413`
-  - `--bg-surface`: `#1B1D1B`
-  - `--bg-elevated`: `#222522`
-  - `--border-hairline`: `#2E322E`
-  - `--text-primary`: `#EDEDEA`
-  - `--text-secondary`: `#A6AAA0`
-  - `--accent`: `#3E9B7D` (`--accent-hover`: `#4FB291`, `--accent-ink`: `#101613`)
-  - `--danger`: `#E06C6D`, `--danger-bg`: `#2A1A1A`
-- **Geometry & Surfaces:**
-  - Corner radius strictly `2px` (`--radius-sm`) and `4px` (`--radius-md`).
-  - Borders strictly `1px solid var(--border-hairline)`.
-  - Zero drop shadows, zero gradients, zero glassmorphism, zero colored left stripes, zero rainbow category badges (all placeholder highlights and type counters share one restrained neutral/accent chip token with tabular numerals).
+**Idea:** private data disappears into grain. The hero sits on a grainy sunset gradient; everything people read or work with sits on a calm, plain surface.
+
+- **Palette, Vibrant Sunset:** plum `#4D3A4D` (main action, masking strip), orchid `#BE5CA9` and pink `#D59CC5` (gradient, dark theme action), blush `#EADADA` (background). All tokens are in `web/src/styles/tokens.css`.
+- **Gradient:** only behind the hero and the footer, never behind small text without a contrast check on the real pixels. One small noise tile (`web/src/assets/grain.webp`) adds the grain.
+- **Masking strip:** a masked value is a solid strip laid over the text. Nothing else looks like it.
+- **Type:** IBM Plex Sans, with IBM Plex Mono for placeholders, counts, and code. Steps: 13, 14, 16, 20, 28, 44, and the hero title.
+- **Corners:** 8px controls, 12px panes, 18px cards, round count chips.
+- **Icons:** `@phosphor-icons/react`. Fonts, icons, and images are all served from this site.
+- **Logo:** a shield shaped like a face with a privacy bar over the eyes. Files: `docs/logo-light.svg`, `docs/logo-dark.svg`, `web/public/favicon.svg`.
 
 ## 4. Layout & States
 
-- **Header (`56px` min height):**
-  - Left: `PII Shield` title and subtle `Playground` label.
-  - Right: Draft `Terms & Privacy` modal trigger (`>= 44x44px`) and `Light` / `Dark` theme toggle (`>= 44x44px`, defaults to `light` or OS preference in memory only, zero `localStorage`).
-- **Composer Section:**
-  - Labelled prompt `<textarea>` with placeholder instructions and character count.
-  - Inline control bar: **Inspect & Mask** primary action (`>= 44px`), **Load sample data** secondary action (`>= 44px`), and **Clear** action (`>= 44px`).
-- **Masked Counts Bar (`Miller's Law` grouping):**
-  - Single compact strip showing `Total Masked`, `EMAIL`, `PHONE`, `AADHAAR`, `PAN`, and `CREDIT_CARD` counts in `IBM Plex Mono` (`tabular-nums`).
-- **Three Inspection Panes (1 column on 390px mobile, balanced multi-column on desktop 1440px):**
-  1. **Original:** Raw input string as submitted.
-  2. **What the model receives:** Exact masked JSON payload that would reach `UPSTREAM_URL` (placeholders only).
-  3. **Simulated reply:** Deterministic local template echoed with placeholders and restored via `restoreText` on the server, showing how original identifiers reappear for the caller without touching any upstream model.
-- **Pose-to-Pose Key States (`aria-live="polite"`):**
-  - **Empty:** Clear instructions prompting the user to type text or click **Load sample data**.
-  - **Loading:** Skeleton blocks matching the counts bar and three panes while awaiting `/api/preview`.
-  - **Populated:** Counts bar + three inspection panes rendered with crisp contrast (`>= 4.5:1`).
-  - **Error:** Inline accessible error banner (preserving user draft) for empty input, oversized payload (`413`), or server unavailable.
-- **Draft Terms & Privacy Dialog:**
-  - Accessible modal (`role="dialog"`, `aria-modal="true"`, focus-managed, closes on `Escape` or Close button `>= 44x44px`), marked explicitly as **Draft**, stating that `/api/preview` masks inputs in localhost memory only, makes zero upstream calls, logs/stores nothing, and the playground uses zero `localStorage`, zero cookies, and zero external requests.
+- **Hero:** one promise on the left, the real playground on the right. The text box is the main call to action.
+- **Results:** a warning that data may be missed, count chips that filter the placeholders, then Original, What the model receives, and Simulated reply. The page scrolls to the results when they start below the first screen.
+- **Story:** one sentence goes to the model and back. Then what is found, how, and what can be missed.
+- **Setup guide:** one question per step, a progress bar, and one main button. The answers become the `.env` file and the code to change.
+- **States:** empty, changed text, loading, ready, and error, announced with `aria-live="polite"`.
+- **Privacy notice:** a dialog that keeps focus inside, closes on Escape, and gives focus back.
 
 ## 5. UX Laws Applied
 
@@ -76,6 +45,7 @@ Studied three developer tools strictly for layout hierarchy, information density
 
 ## 6. Motion Choices
 
-- Functional motion only (`150ms cubic-bezier(0.4, 0, 0.2, 1)`, never linear, never `> 300ms`).
-- Subtle opacity reveal (`staging the focus`) when preview output refreshes or the dialog opens; zero scale, bounce, hover transform animations, or infinite pulsing.
-- Full `@media (prefers-reduced-motion: reduce)` override collapsing transitions/animations to `0.01ms`.
+- Only `transform` and `opacity` move. 150 to 260ms for actions, up to 500ms for the page opening and the logo.
+- Masking strips close over private words when results arrive and as the story scrolls into view.
+- Scroll motion uses CSS scroll timelines. Browsers without them show the final state.
+- `prefers-reduced-motion: reduce` turns all motion off.

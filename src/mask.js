@@ -142,7 +142,7 @@ function identityKey(type, value) {
   // An escaped value (alice%40example.com) must return in its escaped form
   const isEscaped = /[%\\&]/.test(value) && plain !== value;
   if (isEscaped || type === 'SECRET') return `${type}:${value}`;
-  if (type === 'EMAIL' || type === 'UPI_ID') return `${type}:${plain.toLowerCase()}`;
+  if (type === 'EMAIL' || type === 'UPI_ID' || type === 'ABHA_ADDRESS') return `${type}:${plain.toLowerCase()}`;
   if (type === 'PHONE') {
     const digits = plain.replace(/\D/g, '').replace(/^(?:0{0,2}91|0)(?=[6-9]\d{9}$)/, '');
     return `${type}:${digits}`;
@@ -150,7 +150,7 @@ function identityKey(type, value) {
   if (type === 'PERSON_NAME' || type === 'ADDRESS') {
     return `${type}:${plain.toLowerCase().replace(/\s+/g, ' ')}`;
   }
-  if (type === 'CREDIT_CARD' || type === 'AADHAAR' || type === 'PAN') {
+  if (['CREDIT_CARD', 'AADHAAR', 'PAN', 'ABHA_NUMBER'].includes(type)) {
     return `${type}:${plain.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}`;
   }
   return `${type}:${plain}`;

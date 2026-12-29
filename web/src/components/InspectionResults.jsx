@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { WarningCircle } from '@phosphor-icons/react';
+import { FirstAidKit, WarningCircle } from '@phosphor-icons/react';
 import { typeLabel } from '../data/typeLabels.js';
 import { MaskedText } from './MaskedText.jsx';
 
@@ -19,9 +19,9 @@ const TYPE_ORDER = ['EMAIL', 'PHONE', 'AADHAAR', 'PAN', 'CREDIT_CARD'];
 
 /**
  * Renders the counts summary, original vs upstream diff panes, and simulated reply panel.
- * @param {{ status: 'empty' | 'stale' | 'loading' | 'ready' | 'error', data: PreviewResponseData | null, findsNames: boolean }} props
+ * @param {{ status: 'empty' | 'stale' | 'loading' | 'ready' | 'error', data: PreviewResponseData | null, findsNames: boolean, onLoadClinicLetter: () => void }} props
  */
-export function InspectionResults({ status, data, findsNames }) {
+export function InspectionResults({ status, data, findsNames, onLoadClinicLetter }) {
   const [chosenType, setChosenType] = useState('');
 
   if (status === 'loading') {
@@ -70,6 +70,12 @@ export function InspectionResults({ status, data, findsNames }) {
             ? 'Choose Hide my private data to check again.'
             : 'Write a message, or choose Try an example. You will see your message and what an AI would see, side by side. Nothing is sent to an AI here.'}
         </p>
+        <div className="button-row">
+          <button type="button" className="btn btn-quiet" onClick={onLoadClinicLetter}>
+            <FirstAidKit size={18} aria-hidden="true" />
+            <span>Use the clinic letter</span>
+          </button>
+        </div>
       </section>
     );
   }

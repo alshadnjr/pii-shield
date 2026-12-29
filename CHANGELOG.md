@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-30)
+
+### Added
+
+- ABHA numbers and ABHA addresses (Indian health IDs) are hidden, which makes 18 data types.
+- An optional evidence log (`EVIDENCE_LOG=on`): counts and types only, never a message or a value. Records for your DPDP files, not a legal certificate.
+- An Evidence tab in the playground, a CSV file, and a printable report for each month.
+- An optional `X-PII-Shield-Desk` header that tells desks apart in the evidence log.
+- A made-up clinic letter in the playground, `npm run demo:clinic`, and a demo video in `docs/demo/`.
 
 ### Changed
 

@@ -5,6 +5,7 @@ node_modules/
 !.env.example
 .DS_Store
 coverage/
+evidence/
 *.log
 web/dist/
 test-results/

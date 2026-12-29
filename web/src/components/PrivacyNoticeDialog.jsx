@@ -96,7 +96,8 @@ export function PrivacyNoticeDialog({ isOpen, onClose }) {
           </p>
           )}
           <p>
-            No request bodies, masked values, or logs are written to disk or databases. This
+            No request bodies or masked values are written to disk or databases. If you set{' '}
+            <code>EVIDENCE_LOG=on</code>, the server keeps counts of what it hid, never the values. This
             playground sets no cookies, calls no other site, and does not use{' '}
             <code>localStorage</code> or analytics.
           </p>

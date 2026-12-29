@@ -9,13 +9,14 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react';
 import { IS_DEMO, inspectPrompt, loadSettings } from './api.js';
+import { EvidencePanel } from './components/EvidencePanel.jsx';
 import { InspectionResults } from './components/InspectionResults.jsx';
 import { Logo } from './components/Logo.jsx';
 import { PrivacyNoticeDialog } from './components/PrivacyNoticeDialog.jsx';
 import { SetupGuide } from './components/SetupGuide.jsx';
 import { Story } from './components/Story.jsx';
 import { TypeSwitches } from './components/TypeSwitches.jsx';
-import { SAMPLE_FAKE_PROMPT } from './data/samplePrompts.js';
+import { CLINIC_LETTER, SAMPLE_FAKE_PROMPT } from './data/samplePrompts.js';
 
 /**
  * @typedef {import('./components/InspectionResults.jsx').PreviewResponseData} PreviewResponseData
@@ -40,6 +41,7 @@ export function App() {
   const [result, setResult] = useState(/** @type {PreviewResponseData | null} */ (null));
   const [status, setStatus] = useState(/** @type {PreviewStatus} */ ('empty'));
   const [errorMessage, setErrorMessage] = useState('');
+  const [tab, setTab] = useState(/** @type {'try' | 'evidence'} */ ('try'));
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [settings, setSettings] = useState(/** @type {import('./api.js').Settings | null} */ (null));
   const [disabledTypes, setDisabledTypes] = useState(/** @type {string[] | undefined} */ (undefined));
@@ -47,6 +49,8 @@ export function App() {
   const inspectionId = useRef(0);
   /** @type {import('react').RefObject<HTMLDivElement | null>} */
   const resultsRef = useRef(null);
+  /** @type {import('react').RefObject<HTMLTextAreaElement | null>} */
+  const promptRef = useRef(null);
 
   useEffect(() => {
     loadSettings().then(
@@ -72,6 +76,7 @@ export function App() {
    * @param {string} textToInspect
    */
   async function runInspection(textToInspect) {
+    setTab('try');
     if (!textToInspect.trim()) {
       setErrorMessage('Write a message first, or choose Try an example.');
       setStatus('error');
@@ -126,6 +131,21 @@ export function App() {
     setPrompt(SAMPLE_FAKE_PROMPT);
     setErrorMessage('');
     void runInspection(SAMPLE_FAKE_PROMPT);
+  }
+
+  /** Fills the box only, so the reader can see the letter before it is hidden. */
+  function handleLoadClinicLetter() {
+    handleEdit(CLINIC_LETTER);
+    promptRef.current?.focus();
+  }
+
+  /** Arrow keys move between the two tabs. @param {import('react').KeyboardEvent} event */
+  function handleTabKey(event) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const next = tab === 'try' ? 'evidence' : 'try';
+    setTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
   }
 
   function handleClear() {
@@ -197,6 +217,7 @@ export function App() {
 
             <textarea
               id="prompt-input"
+              ref={promptRef}
               className="prompt-input"
               value={prompt}
               onChange={(event) => handleEdit(event.target.value)}
@@ -243,19 +264,50 @@ export function App() {
           </form>
         </div>
 
-        <div aria-live="polite" ref={resultsRef} className="results-panel">
-          {errorMessage ? (
-            <div className="error-banner" role="alert">
-              <WarningCircle size={18} className="error-banner-icon" aria-hidden="true" />
-              <span>{errorMessage}</span>
-            </div>
-          ) : null}
+        <div ref={resultsRef} className="results-panel">
+          <div className="counts-strip panel-tabs" role="tablist" aria-label="Playground">
+            {/** @type {const} */ ([
+              ['try', 'Try it'],
+              ['evidence', 'Evidence'],
+            ]).map(([name, label]) => (
+              <button
+                key={name}
+                id={`tab-${name}`}
+                type="button"
+                role="tab"
+                className="count-cell"
+                aria-selected={tab === name}
+                aria-controls="tab-panel"
+                tabIndex={tab === name ? 0 : -1}
+                onClick={() => setTab(name)}
+                onKeyDown={handleTabKey}
+              >
+                <span className="count-label">{label}</span>
+              </button>
+            ))}
+          </div>
 
-          <InspectionResults
-            status={status}
-            data={result}
-            findsNames={settings?.findsNames ?? false}
-          />
+          <div id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} aria-live="polite">
+            {tab === 'evidence' ? (
+              <EvidencePanel isOn={settings?.evidenceLog ?? false} />
+            ) : (
+              <>
+                {errorMessage ? (
+                  <div className="error-banner" role="alert">
+                    <WarningCircle size={18} className="error-banner-icon" aria-hidden="true" />
+                    <span>{errorMessage}</span>
+                  </div>
+                ) : null}
+
+                <InspectionResults
+                  status={status}
+                  data={result}
+                  findsNames={settings?.findsNames ?? false}
+                  onLoadClinicLetter={handleLoadClinicLetter}
+                />
+              </>
+            )}
+          </div>
         </div>
 
         <Story />

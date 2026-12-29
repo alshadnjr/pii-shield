@@ -1,58 +1,53 @@
-# PII Shield Engineering & Verification Report
+# PII Shield 0.4.0: verification report
 
-Date: 2026-12-16
-Branch: `feat/playground`
+Date: 2026-12-30 (India time). Branch: `feat/dpdp-evidence`. Checked commit: `3c905e4`; only this file changed after it.
 
-## 1. UX Laws Applied (`DESIGN.md`)
+## What was built
 
-- **Fitts's Law & Touch Targets:** All interactive controls (`Inspect & Mask`, `Load sample data`, `Clear`, `Privacy notice`, Light/Dark toggle, `<summary>`, and modal `Close`) maintain `min-height >= 44px` and `min-width >= 44px`. Verified via Playwright bounding-box checks (`smallTargets: []`) at both `1440x900` and `390x844`.
-- **Hick's Law:** Single-screen workbench focused on one primary task (`Inspect & Mask`), using progressive disclosure for raw JSON payload details (`<details>`) and Draft Terms & Privacy (`PrivacyNoticeDialog`).
-- **Miller's Law:** Information chunked cleanly into one composer block, one 6-cell counts bar (`TOTAL`, `EMAIL`, `PHONE`, `AADHAAR`, `PAN`, `CREDIT_CARD`), one 2-column diff pair (`Original` and `What the model receives`), and one full-width `Simulated reply` (`Masked upstream reply` and `Restored reply to caller`).
-- **Doherty Threshold:** `/api/preview` runs in memory on localhost in `< 150ms` end-to-end (`124ms` observed in Playwright); explicit skeleton states render immediately under `aria-busy="true"` for slower responses.
-- **Postel's Law:** Accepts multi-line messy text and leading/trailing spaces cleanly; fails closed with actionable inline error alerts without wiping caller drafts.
-- **Jakob's Law:** Familiar top-bar structure (`brand left`, `utilities right`), explicit `<label htmlFor>`, `Ctrl+Enter` / `Cmd+Enter` submit, and `Escape` modal dismissal returning focus to the trigger control.
-- **Frequency of Use:** `Inspect & Mask` and `Load sample data` sit directly beneath the textarea, while secondary controls (`Clear`, `Privacy notice`, theme switch) stay quiet.
+ABHA number and address detection, an optional evidence log (counts and types only) with a CSV file and a printable report, an Evidence tab in the playground, a made-up clinic letter, `npm run demo:clinic`, and a demo video. The per-desk label (`X-PII-Shield-Desk`) is included.
 
-## 2. Motion & Surface Choices
+## Checks
 
-- **Functional motion only:** Subtle `150ms cubic-bezier(0.4, 0, 0.2, 1)` transitions limited to input focus borders and result pane opacity. Theme swaps apply tokens instantaneously to prevent mismatched mid-transition button/header colors.
-- **Pose-to-pose states:** Explicit empty, loading skeleton, populated, and error states designed and tested.
-- **Reduced motion:** `@media (prefers-reduced-motion: reduce)` collapses transitions and animations to `0.01ms` (verified in Playwright with `reducedMotion: 'reduce'`).
-- **Compliance with `NEVER USE`:** Audited all CSS/JSX: zero gradients, zero `box-shadow`, zero pure white `#FFFFFF` (canvas is `#F6F6F3` / `#131413`), zero Lucide icons (`@phosphor-icons/react` only), zero emojis, zero em dashes, zero rainbow chips, corners strictly `2px`/`4px`.
+Run on Linux with Node.js v22.24.0 and Chromium.
 
-## 3. Measured Contrast Ratios (Playwright Computed Check)
+| Check | Result |
+| --- | --- |
+| `npm run lint` | Pass |
+| `npm run typecheck` | Pass |
+| `npm test` | Pass: 166 of 166 tests in 8 files (126 before this work) |
+| `npm run build`, `npm run build:demo` | Pass |
+| `npm run e2e` | Pass: 15 of 15 (9 before this work) |
+| `npm run demo`, `npm run demo:clinic` | Both print the full round trip |
+| `playwright.demo.config.js` | Pass: a 77 second video and 7 stills in `docs/demo/` |
 
-Every element passed WCAG 2.1 AA (`>= 4.5:1`) in both Light and Dark modes across `1440x900` and `390x844`:
+- **No values in the log:** `test/evidence.test.js` sends a letter with 19 made-up values in five ways (answered, streamed, refused, and private data in the model name twice), with a phone number as the desk label. It then searches the file for every word and every run of 4 digits. To prove that the test can fail, the desk filter was removed for a moment: the test failed, and it passed again once the filter was back.
+- **Evidence tab:** checked at 1440x900 and 390x844, light and dark, for text contrast of at least 4.5:1, controls of at least 44x44 px, keyboard use, sideways overflow, console errors, and requests to other sites.
+- **One existing test line changed:** the playground test expected "16 of 16" data type switches. There are 18 now.
 
-| Element | Light Mode (`#F6F6F3`) | Dark Mode (`#131413`) |
-| --- | --- | --- |
-| Body text (`.mono-block`) | `16.96:1` | `13.21:1` |
-| Muted text (`.composer-hint`) | `7.43:1` | `6.55:1` |
-| Accent button (`.btn-primary`) | `5.93:1` | `5.40:1` |
-| Regular button (`.btn`) | `15.47:1` | `14.46:1` |
-| Quiet button (`.btn-quiet`) | `16.49:1` | `15.74:1` |
+## Design
 
-## 4. Verification Results
+No existing style, colour, font, or hero element changed, and `DESIGN.md` is untouched. `app.css` gained 47 lines for the tabs, the table and the month picker, and lost none. The tabs sit in the results panel, so the keyboard order at the top of the page is the same. One sentence each in the privacy notice and in "What it finds" was updated, because the old text was no longer complete.
 
-- **Lint (`npm run lint`):** Pass (0 errors, 0 warnings across `src/`, `scripts/`, `test/`, `e2e/`, `web/src/`).
-- **Typecheck (`npm run typecheck`):** Pass (`tsc -p tsconfig.json && tsc -p web/tsconfig.json`, strict JS/JSDoc checking with zero TS rewrite).
-- **Unit & Integration Tests (`npm test`):** Pass (`3` test files, `34` tests across detectors, masking/isolation, `/v1/chat/completions`, `/api/preview`, streaming byte-limit abort, hardcoded `127.0.0.1`, and split static-server security & fallback tests).
-- **Build (`npm run build`):** Pass (`node --check` + `vite build`: `web/dist/index.html` `0.40 kB`, CSS `21.90 kB`, JS `250.42 kB` / `76.71 kB` gzipped).
-- **Playwright E2E (`npm run e2e` with local cached Chromium):** Pass (`5/5` specs covering `1440x900` + `390x844` Light/Dark, keyboard navigation, `Escape` focus return, `prefers-reduced-motion`, skeleton/populated/error states, zero external requests, zero `localStorage`/`sessionStorage`, zero horizontal overflow, `>= 44x44px` hit areas, and contrast ratios).
-- **Static Audits:**
-  - `grep` across `web/src/` found zero `box-shadow`, `gradient`, `#fff`/`#ffffff`, color `white`, or `http(s)://` URLs.
-  - `grep` across `web/dist/` found only bundled React SVG/MathML/XML namespace string literals and React error doc strings; zero remote assets or font links.
+## Assumptions
 
-## 5. Installed Skills
+- **ABHA grouping:** 2-4-4-4 (`91-1234-5678-9012`) is an assumption. The [ABDM integration notes](https://kiranma72.github.io/abdm-docs/2-milestone1/abha-number/default-abha-address/index.html) give 14 digits, but no grouping and no check digit. So no checksum is applied, and a 14-digit number without a label or this grouping is not found.
+- **ABHA address endings:** `@abdm` and `@sbx` are on the same page. The older `@ndhm` comes from the build specification and was not confirmed.
+- **Two digits before an Aadhaar number:** `34 2345 6789 0124` looks like an ABHA number. It is still hidden, but it is counted as an ABHA number.
 
-All 8 skills are installed locally under `.agents/skills/` (gitignored) at exact inspected commit SHAs, documented in [`docs/SKILLS.md`](docs/SKILLS.md). Zero skill install hooks or scripts were executed.
+## Not tested
 
-## 6. Unverified / Known Gaps
+- A real AI provider. Every reply came from a pretend model.
+- Names with a real local model in this round. `NAME_MODEL` was off, so **the patient's name stays visible to the AI in the demo video**.
+- Windows, macOS, Firefox, and Safari. File permissions (`0700`, `0600`) do not work the same way on Windows.
+- A real clinic workflow, and months with very many requests: a month is read into memory as a whole.
 
-- **GitHub Actions CI & Playwright E2E:** `.github/workflows/ci.yml` had not run on GitHub prior to opening Draft PR `#1` on `feat/playground`. The first real GitHub Actions CI run completed cleanly after opening PR `#1` (run [`49845052112`](https://github.com/alshadnjr/pii-shield/actions/runs/49845052112), `pull_request`, `conclusion: success`, Node `22.24.0`, running `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`), and subsequent pushes re-trigger CI on `feat/playground`. `npm run e2e` remains excluded from GitHub Actions to avoid unpinned Chromium downloads and must be run locally after `npx playwright install chromium`.
-- **Live upstream LLM calls untested:** `POST /v1/chat/completions` was tested only against an ephemeral local mock HTTP server (`127.0.0.1`), not against live `api.openai.com` with a real API key.
-- **Comparison table cells marked `unverified`:**
-  - **Microsoft Presidio:** Default built-in street-address coverage across locales was not checked directly in source files (`unverified`).
-  - **Protect AI LLM Guard:** Built-in street-address detection coverage and whether current releases provide an OpenAI `/v1/chat/completions` wrapper route outside `llm_guard_api` `/analyze/*` & `/scan/*` were not confirmed from source (`unverified`).
-  - **Google Cloud Sensitive Data Protection:** Managed inspect/transform billing was confirmed at [official pricing](https://cloud.google.com/sensitive-data-protection/pricing), while full current free-tier and volume pricing-tier schedules were not verified line-by-line (`unverified`).
-- **Functional & audit gaps:** PII Shield detects 5 regex/checksum entity types only (names and street addresses pass through unmasked), rejects `stream: true` and `tools`, misses numbers failing Verhoeff/Luhn checksums or obfuscated formatting, and has not undergone a third-party security audit.
+## Known limits
+
+- The evidence log is not a legal certificate, has had no outside review, and does not make a business compliant with any law.
+- It counts what was found and cannot show what was missed. Anyone with access to the computer can edit the files.
+- A person's name typed as a desk label or model name cannot be recognised and would be stored.
+- If the log stops working during a streamed reply, the failure is counted, but the reply's header can no longer say so.
+- PII Shield protects apps that call an API. It does not protect text typed into the ChatGPT website.
+- For the video, the evidence rows came from eight made-up requests sent through the proxy just before the recording. Checks in the playground are never logged.
+- The two playground screenshots in the README are from 0.3.0 and do not show the new tabs.
+- Playwright 1.66 needs its own video tool to record. Here the system's ffmpeg was used instead, and the video was compressed again from 10.9 MB to 2.8 MB.

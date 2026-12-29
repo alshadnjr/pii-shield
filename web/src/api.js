@@ -1,6 +1,16 @@
 /**
  * @typedef {import('./components/InspectionResults.jsx').PreviewResponseData} PreviewResponseData
- * @typedef {{ types: string[], disabledTypes: string[], findsNames: boolean }} Settings
+ * @typedef {{ types: string[], disabledTypes: string[], findsNames: boolean, evidenceLog?: boolean }} Settings
+ *
+ * @typedef {object} Evidence
+ * @property {string} month YYYY-MM
+ * @property {string[]} months
+ * @property {number} failures
+ * @property {number} requests
+ * @property {number} valuesHidden
+ * @property {{ sent: number, refused: number, upstream_error: number }} outcomes
+ * @property {Array<{ type: string, count: number }>} byType
+ * @property {Array<{ desk: string, requests: number, hidden: number }>} byDesk
  */
 
 /** The public demo has no server: the same masking code runs inside the browser. */
@@ -14,6 +24,16 @@ export async function loadSettings() {
   }
   const response = await fetch('/api/settings');
   if (!response.ok) throw new Error('Settings are not available.');
+  return response.json();
+}
+
+/**
+ * @param {string} month YYYY-MM, or empty for the current month
+ * @returns {Promise<Evidence>}
+ */
+export async function loadEvidence(month) {
+  const response = await fetch(`/api/evidence${month ? `?month=${month}` : ''}`).catch(() => null);
+  if (!response?.ok) throw new Error('Could not read the evidence log. Is PII Shield running?');
   return response.json();
 }
 

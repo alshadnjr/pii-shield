@@ -3,6 +3,8 @@ const TYPE_LABELS = /** @type {Record<string, string>} */ ({
   EMAIL: 'Email',
   PHONE: 'Phone',
   AADHAAR: 'Aadhaar',
+  ABHA_NUMBER: 'Health ID (ABHA)',
+  ABHA_ADDRESS: 'ABHA address',
   PAN: 'PAN card',
   CREDIT_CARD: 'Bank card',
   UPI_ID: 'UPI',

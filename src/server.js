@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { PII_TYPES } from './detectors/index.js';
+import { createEvidenceLog, isMonth, summarize, toCsv } from './evidence.js';
+import { REPORT_POLICY, renderReport } from './evidenceReport.js';
 import { MaskError, collectTexts, maskRequestPayload } from './mask.js';
 import { createNameFinder } from './names.js';
 import { buildPreview } from './preview.js';
@@ -28,6 +30,10 @@ import { createChunkRestorer, readEventStream } from './stream.js';
  * @property {string} [nameModel] local model that finds names and addresses; empty means off
  * @property {string} [nameModelUrl]
  * @property {number} [nameModelTimeoutMs]
+ * @property {string} [evidenceLog] 'on' writes one line of counts per proxied request
+ * @property {string} [evidenceDir]
+ * @property {string | number} [evidenceRetentionDays]
+ * @property {string} [orgName] shown on the printable report
  */
 
 export const DEFAULT_HOST = '127.0.0.1';
@@ -37,6 +43,10 @@ const DEFAULT_MAX_BODY_SIZE = '1mb';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 30000;
 const DEFAULT_NAME_MODEL_URL = 'http://127.0.0.1:11434';
 const DEFAULT_NAME_MODEL_TIMEOUT_MS = 60000;
+const DEFAULT_EVIDENCE_DIR = './evidence';
+const DEFAULT_EVIDENCE_RETENTION_DAYS = 365;
+// The caller hung up before the answer was complete
+const CLIENT_CLOSED_STATUS = 499;
 const MAX_REQUEST_URL_LENGTH = 2048;
 const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
 const CONTENT_SECURITY_POLICY = [
@@ -94,6 +104,26 @@ function parseTypes(names) {
     throw new MaskError(`Unknown data type. Use only: ${PII_TYPES.join(', ')}.`, 400);
   }
   return /** @type {import('./detectors/index.js').PiiType[]} */ (types);
+}
+
+/**
+ * A spelling mistake must stop the start: a log that is silently off is found out too late.
+ * @param {ServerAppOptions} options
+ * @returns {import('./evidence.js').EvidenceLog | null}
+ */
+function openEvidenceLog(options) {
+  const setting = (options.evidenceLog ?? process.env.EVIDENCE_LOG?.trim()) || 'off';
+  if (setting !== 'on' && setting !== 'off') throw new Error('EVIDENCE_LOG must be "on" or "off".');
+  if (setting === 'off') return null;
+  const retentionDays = Number(
+    options.evidenceRetentionDays ??
+      (process.env.EVIDENCE_RETENTION_DAYS?.trim() || DEFAULT_EVIDENCE_RETENTION_DAYS)
+  );
+  if (!Number.isInteger(retentionDays) || retentionDays < 1) {
+    throw new Error('EVIDENCE_RETENTION_DAYS must be a whole number of days, 1 or more.');
+  }
+  const dir = options.evidenceDir ?? (process.env.EVIDENCE_DIR?.trim() || DEFAULT_EVIDENCE_DIR);
+  return createEvidenceLog({ dir: path.resolve(dir), retentionDays });
 }
 
 class UpstreamError extends MaskError {
@@ -478,21 +508,19 @@ function sanitizeAndRestoreResponse(rawJson, restoreResponse, restoreText) {
 /**
  * Rejects non-JSON Content-Type headers before parsing request bodies.
  * @param {ExpressRequest} req
- * @param {ExpressResponse} res
+ * @param {ExpressResponse} _res
  * @param {ExpressNext} next
  */
-function requireJsonContentType(req, res, next) {
+function requireJsonContentType(req, _res, next) {
   if (!req.is('application/json')) {
-    res.status(400).json({
-      error: {
-        message: 'Content-Type must be application/json.',
-        type: 'invalid_request_error',
-      },
-    });
+    next(new MaskError('Content-Type must be application/json.', 400));
     return;
   }
   next();
 }
+
+/** @param {unknown} error */
+const statusOf = (error) => (error instanceof MaskError ? error.statusCode : 500);
 
 /**
  * Creates the Express app for PII Shield without opening a network socket,
@@ -525,6 +553,35 @@ export function createApp(options = {}) {
           (Number(process.env.NAME_MODEL_TIMEOUT_MS) || DEFAULT_NAME_MODEL_TIMEOUT_MS),
       })
     : null;
+  const evidence = openEvidenceLog(options);
+  const orgName = options.orgName ?? process.env.ORG_NAME?.trim() ?? '';
+
+  /**
+   * Prepares the one evidence line of a proxied request. Handlers add what they learn to
+   * res.locals.evidence; the first call of res.locals.recordEvidence writes the line.
+   * @type {import('express').RequestHandler}
+   */
+  const trackEvidence = (req, res, next) => {
+    const started = performance.now();
+    let isRecorded = evidence === null;
+    res.locals.evidence = {};
+    res.locals.recordEvidence = (/** @type {number} */ status, /** @type {unknown} */ error) => {
+      if (isRecorded) return;
+      isRecorded = true;
+      const { wasForwarded, ...details } = res.locals.evidence;
+      const isWritten = evidence?.record({
+        ...details,
+        desk: req.get('x-pii-shield-desk'),
+        outcome: !wasForwarded ? 'refused' : error ? 'upstream_error' : 'sent',
+        status,
+        ms: performance.now() - started,
+      });
+      if (!isWritten && !res.headersSent) res.set('X-PII-Shield-Evidence', 'failed');
+    };
+    // The caller may leave before there is an answer
+    res.once('close', () => res.locals.recordEvidence(CLIENT_CLOSED_STATUS));
+    next();
+  };
 
   /**
    * @param {string[]} texts
@@ -604,6 +661,7 @@ export function createApp(options = {}) {
           return;
         }
         // The status is already sent, so the error must travel inside the stream
+        res.locals.recordEvidence?.(statusOf(error), error);
         const message =
           error instanceof MaskError ? error.message : 'The model stream broke before it ended.';
         res.end(`data: ${JSON.stringify({ error: { message, type: 'proxy_error' } })}\n\n`);
@@ -652,8 +710,67 @@ export function createApp(options = {}) {
   );
 
   app.get('/api/settings', (_req, res) => {
-    res.status(200).json({ types: PII_TYPES, disabledTypes, findsNames: findNames !== null });
+    res.status(200).json({
+      types: PII_TYPES,
+      disabledTypes,
+      findsNames: findNames !== null,
+      ...(evidence ? { evidenceLog: true } : {}),
+    });
   });
+
+  /**
+   * Serves a page or file about one month of the evidence log, or 404 while the log is off.
+   * @param {(res: ExpressResponse, log: import('./evidence.js').EvidenceLog, month: string) => void} send
+   * @returns {import('express').RequestHandler}
+   */
+  const evidenceRoute = (send) => (req, res, next) => {
+    if (!evidence) {
+      next(new MaskError('Route not found.', 404));
+      return;
+    }
+    const month = req.query.month ?? evidence.currentMonth();
+    if (typeof month !== 'string' || !isMonth(month)) {
+      next(new MaskError('Invalid "month"; expected YYYY-MM.', 400));
+      return;
+    }
+    res.set('Cache-Control', 'no-store');
+    send(res, evidence, month);
+  };
+
+  app.get(
+    '/api/evidence',
+    evidenceRoute((res, log, month) => {
+      res.json({
+        month,
+        months: log.months(),
+        retentionDays: log.retentionDays,
+        failures: log.failures(),
+        ...summarize(log.readMonth(month)),
+      });
+    })
+  );
+
+  app.get(
+    '/api/evidence/report.csv',
+    evidenceRoute((res, log, month) => {
+      res.attachment(`pii-shield-evidence-${month}.csv`).send(toCsv(log.readMonth(month)));
+    })
+  );
+
+  app.get(
+    '/evidence/report',
+    evidenceRoute((res, log, month) => {
+      res.set('Content-Security-Policy', REPORT_POLICY).type('html').send(
+        renderReport({
+          orgName,
+          month,
+          failures: log.failures(),
+          retentionDays: log.retentionDays,
+          summary: summarize(log.readMonth(month)),
+        })
+      );
+    })
+  );
 
   app.get(
     '/v1/models',
@@ -674,33 +791,48 @@ export function createApp(options = {}) {
 
   app.post(
     '/v1/chat/completions',
+    trackEvidence,
     requireJsonContentType,
     jsonParser,
     withUpstreamLimits(async (req, res, signal, startTimer) => {
       const knownValues = await findKnownValues(collectTexts(req.body), disabledTypes, signal);
-      const { maskedBody, restoreResponse, restoreText, createStreamRestorer, droppedFields } =
-        maskRequestPayload(req.body, { explainPlaceholders, disabledTypes, knownValues });
+      const {
+        maskedBody,
+        restoreResponse,
+        restoreText,
+        createStreamRestorer,
+        droppedFields,
+        countsByType,
+      } = maskRequestPayload(req.body, { explainPlaceholders, disabledTypes, knownValues });
       if (droppedFields.length > 0) {
         res.set('X-PII-Shield-Dropped-Fields', droppedFields.join(', '));
       }
 
       // Covers the whole reply, because a model can also stall half way through the body
       startTimer();
+      res.locals.evidence = {
+        model: maskedBody.model,
+        stream: maskedBody.stream === true,
+        countsByType,
+        wasForwarded: true,
+      };
       const upstreamRes = await callUpstream(req, upstreamEndpoint, signal, maskedBody);
 
       if (!maskedBody.stream) {
         const upstreamJson = await upstreamRes.json().catch(() => {
           throw new MaskError('Upstream returned invalid JSON.', 502);
         });
-        res
-          .status(200)
-          .json(sanitizeAndRestoreResponse(upstreamJson, restoreResponse, restoreText));
+        const reply = sanitizeAndRestoreResponse(upstreamJson, restoreResponse, restoreText);
+        res.locals.recordEvidence(200);
+        res.status(200).json(reply);
         return;
       }
 
       if (!upstreamRes.body || !/event-stream/.test(upstreamRes.headers.get('content-type') ?? '')) {
         throw new MaskError('Upstream did not return a stream.', 502);
       }
+      // The line is written when the stream ends, but by then no header can report a failure
+      if (evidence && !evidence.canWrite()) res.set('X-PII-Shield-Evidence', 'failed');
       res.status(200).set({
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',
@@ -714,8 +846,23 @@ export function createApp(options = {}) {
         }
       }
       if (!hasFinished()) throw new Error('No finish reason');
+      res.locals.recordEvidence(200);
       res.end('data: [DONE]\n\n');
     })
+  );
+
+  // Every proxied request that ends in an error before any answer was sent
+  app.use(
+    '/v1/chat/completions',
+    (
+      /** @type {any} */ err,
+      /** @type {ExpressRequest} */ _req,
+      /** @type {ExpressResponse} */ res,
+      /** @type {ExpressNext} */ next
+    ) => {
+      res.locals.recordEvidence?.(statusOf(err), err);
+      next(err);
+    }
   );
 
   app.use((req, res, next) => {

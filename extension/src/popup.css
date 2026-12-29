@@ -1,0 +1,11 @@
+/* The look comes from the playground. This file only sets the size of the popup. */
+body {
+  width: 340px;
+}
+
+.popup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+}

@@ -11,6 +11,7 @@ export default [
       'coverage/**',
       'web/dist/**',
       'web/dist-demo/**',
+      'extension/dist/**',
       'test-results/**',
       'playwright-report/**',
     ],
@@ -50,7 +51,7 @@ export default [
     },
   },
   {
-    files: ['web/src/**/*.{js,jsx}'],
+    files: ['web/src/**/*.{js,jsx}', 'extension/src/**/*.{js,jsx}'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
@@ -59,6 +60,7 @@ export default [
       },
       globals: {
         ...globals.browser,
+        chrome: 'readonly',
       },
     },
     plugins: {
@@ -78,7 +80,7 @@ export default [
     },
   },
   {
-    files: ['web/vite.config.js'],
+    files: ['web/vite.config.js', 'extension/vite.config.js'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

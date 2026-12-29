@@ -1,18 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ArrowClockwise, DownloadSimple, FileText, WarningCircle } from '@phosphor-icons/react';
 import { IS_DEMO, loadEvidence } from '../api.js';
+import { monthName } from '../data/monthName.js';
 import { typeLabel } from '../data/typeLabels.js';
 
 const MAX_ROWS = 7;
 const COUNT_LABELS = ['Requests protected', 'Values hidden', 'Refused', 'Log failures'];
-
-/** @param {string} month YYYY-MM */
-const monthName = (month) =>
-  new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-GB', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
 
 /** @param {{ title: string, head: string[], rows: Array<Array<string | number>> }} props */
 function CountTable({ title, head, rows }) {

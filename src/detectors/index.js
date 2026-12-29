@@ -6,6 +6,7 @@ import { detectKnownValues } from './known.js';
 import { detectLabelled } from './labelled.js';
 import { normalizeText } from './normalize.js';
 import { detectPans } from './pan.js';
+import { detectPersonNames } from './personName.js';
 import { detectPhones } from './phone.js';
 import { detectUpiIds } from './upi.js';
 
@@ -107,6 +108,7 @@ export function detectPii(text, { disabledTypes = [], knownValues = [] } = {}) {
     ...detectPans(normalized.text),
     ...detectPhones(normalized.text),
     ...detectLabelled(normalized.text),
+    ...detectPersonNames(normalized.text),
     ...detectKnownValues(normalized.text, knownValues),
   ]
     .filter(({ type }) => !disabledTypes.includes(type))
@@ -123,6 +125,7 @@ export {
   detectEmails,
   detectLabelled,
   detectPans,
+  detectPersonNames,
   detectPhones,
   detectUpiIds,
 };

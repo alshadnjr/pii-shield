@@ -66,7 +66,7 @@ for (const viewport of [
       await expect(page.getByText(NOTE, { exact: true })).toBeVisible();
       await expect(page.locator('.evidence-counts .count-cell')).toHaveText([
         'Requests protected2',
-        'Values hidden9',
+        'Values hidden10',
         'Refused1',
         'Log failures0',
       ]);
@@ -78,7 +78,7 @@ for (const viewport of [
       await page.keyboard.press('Tab');
       await expect(page.getByRole('button', { name: 'Show all' })).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(types).toHaveCount(9);
+      await expect(types).toHaveCount(10);
       await page.keyboard.press('Tab');
       await expect(page.getByRole('link', { name: 'Download CSV' })).toBeVisible();
 

@@ -116,7 +116,7 @@ function isPlainObject(value) {
  * @param {string} text
  * @param {Set<string>} reservedTokens
  */
-function collectReservedTokensFromText(text, reservedTokens) {
+export function collectReservedTokensFromText(text, reservedTokens) {
   if (typeof text !== 'string' || !text) return;
   PLACEHOLDER_TOKEN_REGEX.lastIndex = 0;
   let m;
@@ -417,33 +417,16 @@ function withPlaceholderNote(messages, placeholders) {
 }
 
 /**
- * Validates an OpenAI chat completion request against the strict allowlist, masks PII
- * using a request-scoped mapping, and returns masked body, restorers, and counts.
- * Never mutates the caller's object and never includes raw input values in thrown errors.
- * @param {Record<string, any>} body
- * @param {MaskOptions} [options]
- * @returns {MaskResult}
+ * Gives each value one placeholder and remembers the pairs in memory only.
+ * @param {Set<string>} reservedTokens placeholder-like texts that must not be given to a value
  */
-export function maskRequestPayload(body, options = {}) {
-  const { disabledTypes, knownValues } = options;
-  const detector =
-    options.detector || ((text) => detectPii(text, { disabledTypes, knownValues }));
-  const reservedTokens = validateAndCollectReserved(body);
-
+export function createPlaceholders(reservedTokens) {
   /** @type {Map<string, string>} */
   const valueToPlaceholder = new Map();
   /** @type {Map<string, string>} */
   const placeholderToValue = new Map();
   /** @type {Map<string, number>} */
   const typeCounters = new Map();
-  /** @type {PiiCountsByType} */
-  const countsByType = {
-    EMAIL: 0,
-    PHONE: 0,
-    AADHAAR: 0,
-    PAN: 0,
-    CREDIT_CARD: 0,
-  };
 
   /**
    * @param {PiiType} type
@@ -468,6 +451,33 @@ export function maskRequestPayload(body, options = {}) {
     placeholderToValue.set(candidate, value);
     return candidate;
   }
+
+  return { getOrAssignPlaceholder, placeholderToValue };
+}
+
+/**
+ * Validates an OpenAI chat completion request against the strict allowlist, masks PII
+ * using a request-scoped mapping, and returns masked body, restorers, and counts.
+ * Never mutates the caller's object and never includes raw input values in thrown errors.
+ * @param {Record<string, any>} body
+ * @param {MaskOptions} [options]
+ * @returns {MaskResult}
+ */
+export function maskRequestPayload(body, options = {}) {
+  const { disabledTypes, knownValues } = options;
+  const detector =
+    options.detector || ((text) => detectPii(text, { disabledTypes, knownValues }));
+  const reservedTokens = validateAndCollectReserved(body);
+
+  const { getOrAssignPlaceholder, placeholderToValue } = createPlaceholders(reservedTokens);
+  /** @type {PiiCountsByType} */
+  const countsByType = {
+    EMAIL: 0,
+    PHONE: 0,
+    AADHAAR: 0,
+    PAN: 0,
+    CREDIT_CARD: 0,
+  };
 
   /**
    * @param {string} text

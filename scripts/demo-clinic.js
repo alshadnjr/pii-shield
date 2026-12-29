@@ -89,9 +89,6 @@ async function main() {
       ['Evidence row: counts and types only', fs.readFileSync(path.join(demo.dir, file), 'utf8').trim()],
     ];
     for (const [title, text] of blocks) console.log(`${title}:\n   ${text}\n`);
-    if (demo.received[0].includes('Riya Kapoor')) {
-      console.log('The name stayed visible because NAME_MODEL is off. See "Names and Addresses" in the README.');
-    }
   } finally {
     demo.stop();
   }

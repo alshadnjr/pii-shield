@@ -1,14 +1,12 @@
 import { IS_DEMO } from '../api.js';
 import { typeLabel } from '../data/typeLabels.js';
 
-const NAME_TYPES = ['PERSON_NAME', 'ADDRESS'];
-
 /**
  * Lets the user try the preview with some data types switched off.
  * @param {{ settings: import('../api.js').Settings, disabledTypes: string[], onChange: (disabledTypes: string[]) => void }} props
  */
 export function TypeSwitches({ settings, disabledTypes, onChange }) {
-  const types = settings.types.filter((type) => settings.findsNames || !NAME_TYPES.includes(type));
+  const types = settings.types.filter((type) => settings.findsNames || type !== 'ADDRESS');
 
   return (
     <details className="type-switches">

@@ -69,7 +69,7 @@ client = OpenAI(
 ## Features
 
 - **Works with OpenAI-style apps.** It supports `POST /v1/chat/completions`, with or without streaming, and `GET /v1/models`.
-- **Finds 18 types of data** with patterns and checksums, and names and addresses with an optional local model.
+- **Finds 19 types of data** with patterns, checksums and name rules, and more names and addresses with an optional local model.
 - **Handles copied text.** Odd spaces, invisible characters, and digits from other scripts do not hide a number.
 - **Forgives the model.** `EMAIL_1`, `[email_1]`, and `[EMAIL 1]` are all restored.
 - **Refuses what it cannot check.** Tool calls, images, and broken requests get an error and are not sent on.
@@ -91,13 +91,16 @@ client = OpenAI(
 | `GSTIN`, `IFSC`, `SSN`, `DRIVING_LICENCE`, `IP_ADDRESS` | `[GSTIN_1]`, ... | Fixed format (`src/detectors/labelled.js`) | The format alone is enough. Loopback addresses are skipped. |
 | `BANK_ACCOUNT`, `PASSPORT`, `VOTER_ID`, `DATE_OF_BIRTH` | `[PASSPORT_1]`, ... | Label + format (`src/detectors/labelled.js`) | **Found only after a label**, for example `passport A1234567` or `DOB: 12/05/1990`. |
 | `SECRET` | `[SECRET_1]` | Key prefixes and labels (`src/detectors/labelled.js`) | API keys (`sk-`, `ghp_`, `AKIA`, ...), private keys, and values after `password:`, `api_key=`, `cvv`, and similar. |
-| `PERSON_NAME`, `ADDRESS` | `[PERSON_NAME_1]`, ... | Local AI model (`src/names.js`) | **Off by default.** See [Names and Addresses](#names-and-addresses). |
+| `PERSON_NAME` | `[PERSON_NAME_1]` | Rules + a small name list (`src/detectors/personName.js`) | Names after a title or label (`Dr`, `Smt`, `patient`, `name:`, `S/o`), and common Indian names. **It misses uncommon names without such a cue.** |
+| `ADDRESS` (and more names) | `[ADDRESS_1]` | Local AI model (`src/names.js`) | **Off by default.** See [Names and Addresses](#names-and-addresses). |
 
 One value gets one placeholder, however it is written: `+91 98765 43210` and `9876543210` both become `[PHONE_1]`. When two matches overlap, the whole stretch is masked.
 
 ### Names and Addresses
 
-Patterns cannot find names, so this feature asks a model that runs on your own computer with [Ollama](https://ollama.com). It is free and needs no key:
+Rules find names after a title or label, and common Indian names, without any setup. They work for names in Latin letters, and they leave city, medicine and month names alone. A family name on its own (`call Sharma`) stays visible unless the full name is also in the text.
+
+For other names and for addresses, PII Shield can also ask a model that runs on your own computer with [Ollama](https://ollama.com). It is free and needs no key:
 
 ```bash
 NAME_MODEL=gemma4:e2b-it-q4_K_M npm start
@@ -120,7 +123,7 @@ Copy `.env.example` to `.env` to change a setting, then restart. Every setting i
 | `UPSTREAM_TIMEOUT_MS` | `30000` | Time limit for the upstream reply, in milliseconds; for a stream, the longest allowed silence |
 | `ALLOWED_HOSTS` | empty | Extra host names that may call the proxy, separated by commas (for example `host.docker.internal`) |
 | `DISABLED_TYPES` | empty | Data types that are not masked, separated by commas |
-| `NAME_MODEL` | empty | Local Ollama model that finds names and addresses; empty means off |
+| `NAME_MODEL` | empty | Local Ollama model that finds addresses and more names; empty means rules only |
 | `NAME_MODEL_URL` | `http://127.0.0.1:11434` | Address of Ollama; must be on this computer |
 | `NAME_MODEL_TIMEOUT_MS` | `60000` | Time limit for the local name model, in milliseconds |
 | `EVIDENCE_LOG` | `off` | `on` turns the [evidence log](#evidence-log) on; off means no file is created |
@@ -178,7 +181,7 @@ sequenceDiagram
 
 ## Limitations
 
-- **Pattern-based only:** Only the types in the table above are detected. **Person names and street addresses pass through unmasked unless you turn on `NAME_MODEL`, and even then some can be missed.**
+- **Pattern-based only:** Only the types in the table above are detected. **Uncommon person names and all street addresses pass through unmasked unless you turn on `NAME_MODEL`, and even then some can be missed.**
 - **Possible false positives and false negatives:** Mistyped numbers failing Verhoeff (Aadhaar) or Luhn (credit card) checksums, obfuscated values (`a l i c e @ ...`), a passport or bank account number without a label, or non-standard formats can pass through unmasked, while other text that fits a pattern can be masked.
 - **The model cannot see inside a placeholder:** It cannot answer questions about the hidden characters, such as the domain of an email address.
 - **Unsupported OpenAI features:** Tool/function calling and audio/image content parts are rejected (`400`). `/v1/responses` and `/v1/embeddings` do not exist (`404`).

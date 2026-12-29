@@ -62,7 +62,10 @@ export function Story() {
           </div>
           <div>
             <dt>Names and addresses</dt>
-            <dd>Off at first. A small model on your own computer can look for them.</dd>
+            <dd>
+              Names after words such as “Dr” or “patient”, and common Indian names. For other names and
+              for addresses, a small model on your own computer can help. It is off at first.
+            </dd>
           </div>
           <div>
             <dt>What it can miss</dt>

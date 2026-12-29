@@ -29,7 +29,7 @@ ${URL}/chat/completions`,
 const TITLES = [
   'What is your app written in?',
   'What should stay readable?',
-  'Look for names and addresses too?',
+  'Look for more names and addresses?',
   'Your setup',
 ];
 
@@ -110,7 +110,7 @@ export function SetupGuide() {
               [
                 'Four short steps to use PII Shield with your own app.',
                 'Everything is hidden unless you tick it here. You can skip this.',
-                'Patterns cannot find names. A free model in Ollama can, but it makes each request slower.',
+                'Patterns find common names only. A free model in Ollama finds more, but it makes each request slower.',
                 'You need Node.js 20.19 or newer. Your app keeps working as before.',
               ][step]
             }
@@ -162,7 +162,7 @@ export function SetupGuide() {
         {step === 2 ? (
           <div className="choices" role="radiogroup" aria-labelledby="setup-title">
             {[
-              { value: 'off', label: 'Not now', hint: 'Fastest. Names stay readable.' },
+              { value: 'off', label: 'Not now', hint: 'Fastest. Some names and all addresses stay readable.' },
               { value: 'on', label: 'Yes, with a local model', hint: 'Needs Ollama on this computer' },
             ].map(({ value, label, hint }) => (
               <label key={value} className="choice">

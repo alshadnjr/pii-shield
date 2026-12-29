@@ -97,7 +97,7 @@ export function InspectionResults({ status, data, findsNames, onLoadClinicLetter
           Some private data may be missed. {' '}
           {findsNames
             ? 'The local model can overlook names and addresses.'
-            : 'Names and addresses stay visible.'}{' '}
+            : 'Uncommon names can be overlooked, and addresses stay visible.'}{' '}
           Read &quot;What the AI sees&quot; before you trust it.
         </span>
       </p>

@@ -320,7 +320,7 @@ test('data type switches change the preview and stay usable by keyboard', async 
   await page.getByRole('button', { name: 'Hide my private data' }).click();
   await expect(page.locator('mark').first()).toHaveText('[PHONE_1]');
 
-  await page.getByText(/What to hide \(18 of 18 on\)/).click();
+  await page.getByText(/What to hide \(19 of 19 on\)/).click();
   await page.getByRole('checkbox', { name: 'Phone' }).focus();
   await page.keyboard.press('Space');
   await expect(page.getByRole('heading', { name: 'Your message changed' })).toBeVisible();

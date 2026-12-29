@@ -3,11 +3,11 @@ import base from './playwright.config.js';
 
 const size = { width: 1280, height: 720 };
 
-/** Records the clinic demo video. Run "npm run demo:video". */
+/** Records the demo videos: "npm run demo:video" (clinic) and "npm run demo:extension". */
 export default defineConfig({
   ...base,
   testIgnore: [],
-  testMatch: 'demo-video.spec.js',
+  testMatch: ['demo-video.spec.js', 'extension-video.spec.js'],
   timeout: 300_000,
   use: {
     ...base.use,

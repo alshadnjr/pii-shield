@@ -45,7 +45,7 @@ test('clinic demo video', async ({ page }) => {
     await scrollTo(page.locator('.diff-grid'));
     await show('what-the-ai-sees', 11);
 
-    await scrollTo(page.locator('.reply-split'));
+    await scrollTo(page.locator('.results-region > .inspector-pane'));
     await show('restored-answer', 9);
 
     await page.getByRole('tab', { name: 'Evidence' }).click();

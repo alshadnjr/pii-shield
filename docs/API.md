@@ -115,6 +115,20 @@ Forwards allowlisted OpenAI Chat Completions requests to `UPSTREAM_URL` with mas
 
 </details>
 
+**Evidence headers:** the optional request header `X-PII-Shield-Desk` (1 to 32 characters of `[a-z0-9-]`) names the desk in the evidence log and is never sent on; any other value is dropped. A reply carries `X-PII-Shield-Evidence: failed` when the log is on but its line could not be written. For a stream this is checked before the first byte.
+
+## Evidence endpoints
+
+They answer `404` unless `EVIDENCE_LOG=on`. `month` is `YYYY-MM` in UTC; without it you get the current month, and any other form gets `400`.
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/evidence?month=2026-12` | JSON: `requests`, `valuesHidden`, `outcomes`, `byType`, `byDesk`, `byDay`, `months` available, `retentionDays`, and `failures` since the last start |
+| `GET /api/evidence/report.csv?month=2026-12` | One row per request, with one column per data type |
+| `GET /evidence/report?month=2026-12` | Printable HTML page without scripts |
+
+`outcome` is `sent` (checked and forwarded; status `499` means the caller left early), `refused` (nothing was sent on), or `upstream_error` (sent on, but the model server failed). `/api/preview` and `/health` are not logged.
+
 ## Implemented HTTP Status Codes
 
 | Status | Meaning |

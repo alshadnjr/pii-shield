@@ -69,10 +69,11 @@ client = OpenAI(
 ## Features
 
 - **Works with OpenAI-style apps.** It supports `POST /v1/chat/completions`, with or without streaming, and `GET /v1/models`.
-- **Finds 16 types of data** with patterns and checksums, and names and addresses with an optional local model.
+- **Finds 18 types of data** with patterns and checksums, and names and addresses with an optional local model.
 - **Handles copied text.** Odd spaces, invisible characters, and digits from other scripts do not hide a number.
 - **Forgives the model.** `EMAIL_1`, `[email_1]`, and `[EMAIL 1]` are all restored.
 - **Refuses what it cannot check.** Tool calls, images, and broken requests get an error and are not sent on.
+- **Keeps records without values.** An optional [evidence log](#evidence-log) counts what was hidden, and never stores the data itself.
 - **Stays on your computer.** It listens on `127.0.0.1` only and logs no prompts. [See how each promise is tested](docs/SECURITY-MODEL.md).
 
 ## What it finds
@@ -82,6 +83,8 @@ client = OpenAI(
 | `EMAIL` | `[EMAIL_1]` | Regex (`src/detectors/email.js`) | Matches email addresses including numeric local parts (e.g. `9876543210@example.com` masks as a single `EMAIL`). |
 | `PHONE` | `[PHONE_1]` | Digit groups + length rules (`src/detectors/phone.js`) | Indian mobiles (`+91`, `0091`, leading `0`, 10 digits starting `6–9`) and landlines, international `+` numbers (7–15 digits), and North American numbers. Skips dates, decimals, and numbers labelled as order, invoice, or tracking numbers. |
 | `AADHAAR` | `[AADHAAR_1]` | Digit groups + **Verhoeff checksum** (`src/detectors/aadhaar.js`) | 12-digit numbers starting with `2–9` that pass the checksum. |
+| `ABHA_NUMBER` | `[ABHA_NUMBER_1]` | Label or grouping (`src/detectors/abha.js`) | Indian health account number: 14 digits after a label such as "ABHA" or "health ID", or written as `91-1234-5678-9012`. **No checksum is applied**, and the 2-4-4-4 grouping is an assumption. |
+| `ABHA_ADDRESS` | `[ABHA_ADDRESS_1]` | Known handles (`src/detectors/abha.js`) | `name@abdm`, `name@sbx`, and the older `name@ndhm`. |
 | `PAN` | `[PAN_1]` | Regex (`src/detectors/pan.js`) | 5 letters, 4 digits, 1 letter, in any letter case, also in pieces (`PAN ABCDE 1234 F`). |
 | `CREDIT_CARD` | `[CREDIT_CARD_1]` | Digit groups + **Luhn checksum** (`src/detectors/creditCard.js`) | 13–19 digit numbers that pass the checksum, also with an expiry date or CVV next to them. |
 | `UPI_ID` | `[UPI_ID_1]` | Known bank handles (`src/detectors/upi.js`) | `name@okaxis`, `9876543210@ybl`; an unknown handle counts after a word such as "UPI". |
@@ -120,9 +123,35 @@ Copy `.env.example` to `.env` to change a setting, then restart. Every setting i
 | `NAME_MODEL` | empty | Local Ollama model that finds names and addresses; empty means off |
 | `NAME_MODEL_URL` | `http://127.0.0.1:11434` | Address of Ollama; must be on this computer |
 | `NAME_MODEL_TIMEOUT_MS` | `60000` | Time limit for the local name model, in milliseconds |
+| `EVIDENCE_LOG` | `off` | `on` turns the [evidence log](#evidence-log) on; off means no file is created |
+| `EVIDENCE_DIR` | `./evidence` | Folder for the monthly evidence files |
+| `EVIDENCE_RETENTION_DAYS` | `365` | Older lines are deleted at start and once a day |
+| `ORG_NAME` | empty | Name at the top of the printable report |
 | `EXPLAIN_PLACEHOLDERS` | `true` | Set to `false` to stop adding the system note about placeholders |
 
 To keep a type readable, list it in `DISABLED_TYPES`, for example `DISABLED_TYPES=PHONE,IP_ADDRESS`. A wrong type name stops the start with an error.
+
+## Evidence log
+
+Records for your DPDP files. This shows what PII Shield hid. It is not a legal certificate.
+
+```bash
+EVIDENCE_LOG=on ORG_NAME="Asha Clinic" npm start
+```
+
+Each proxied request then adds one line to `evidence/YYYY-MM.jsonl`:
+
+```json
+{"v":1,"at":"2026-12-30T10:42:07.120Z","id":"ev_...","route":"chat.completions","model":"gpt-4o-mini","desk":"front-desk","stream":false,"masked":{"AADHAAR":1,"ABHA_NUMBER":1},"total":2,"outcome":"sent","status":200,"ms":812}
+```
+
+- **It never stores** the message, the answer, a hidden value, a part or a hash of a value, the list of placeholders, API keys, or IP addresses.
+- **See it** in the Evidence tab of the playground, as a CSV file, or as a printable report.
+- **Tell desks apart** with an optional `X-PII-Shield-Desk: front-desk` header: 1 to 32 characters of `a-z`, `0-9` and `-`. Use a desk or a role, never a person's name. PII Shield drops labels that look like private data, but it cannot recognise a name.
+- **A full disk does not stop your work.** If a line cannot be written, the request still goes through, the reply carries `X-PII-Shield-Evidence: failed`, and the Evidence tab counts the failure.
+- Checks in the playground are not logged. Days and months follow UTC.
+
+`npm run demo:clinic` shows the round trip of a made-up clinic letter and its evidence line, with a pretend model and no network.
 
 ## Playground
 
@@ -153,6 +182,7 @@ sequenceDiagram
 - **Possible false positives and false negatives:** Mistyped numbers failing Verhoeff (Aadhaar) or Luhn (credit card) checksums, obfuscated values (`a l i c e @ ...`), a passport or bank account number without a label, or non-standard formats can pass through unmasked, while other text that fits a pattern can be masked.
 - **The model cannot see inside a placeholder:** It cannot answer questions about the hidden characters, such as the domain of an email address.
 - **Unsupported OpenAI features:** Tool/function calling and audio/image content parts are rejected (`400`). `/v1/responses` and `/v1/embeddings` do not exist (`404`).
+- **The evidence log counts only what was found.** It cannot show what was missed, anyone with access to the computer can edit its files, and it is not a legal certificate.
 - **Not a compliance guarantee and not security-audited:** This is a learning prototype that has not undergone a third-party security audit and does not provide any regulatory or compliance guarantee for **GDPR**, **HIPAA**, **PCI-DSS**, or **India DPDP**.
 
 See [how it compares with Presidio, LLM Guard, and other tools](docs/COMPARISON.md).
@@ -192,10 +222,12 @@ pii-shield/
 │   ├── SECURITY-MODEL.md      # Each privacy promise and the test that proves it
 │   ├── COMPARISON.md          # Other PII masking tools
 │   └── *.svg, *.png           # Logo and screenshots (made-up data)
-├── e2e/playground.spec.js     # Playwright E2E suite (1440x900 & 390x844, Light/Dark, a11y)
-├── scripts/demo.js            # Offline mock upstream CLI demo (npm run demo)
+├── e2e/                       # Playwright E2E suites (1440x900 & 390x844, Light/Dark, a11y) and the demo video
+├── scripts/                   # Offline demos with a pretend model (npm run demo, npm run demo:clinic)
 ├── src/
 │   ├── detectors/             # one file per type, labelled identifiers, normalize (look-alike characters) + index
+│   ├── evidence.js            # Evidence log: counts and types only, retention, totals, CSV
+│   ├── evidenceReport.js      # Printable evidence report
 │   ├── mask.js                # Request allowlist validation, masking Map, single-pass restore
 │   ├── names.js               # Optional local model that finds names and addresses
 │   ├── preview.js             # Playground preview, shared by the server and the browser-only demo

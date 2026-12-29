@@ -13,6 +13,8 @@ export default defineConfig({
     ...base.use,
     viewport: size,
     colorScheme: 'light',
+    // Sharp stills for slides; the video keeps its own size
+    deviceScaleFactor: 2,
     video: { mode: 'on', size },
     launchOptions: { ...base.use?.launchOptions, slowMo: 400 },
   },

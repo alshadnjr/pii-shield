@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { detectPii } from '../src/detectors/index.js';
 import { maskRequestPayload } from '../src/mask.js';
+import { createApp } from '../src/server.js';
+import { chat, closeServers, listen, readJson } from './helpers.js';
 
 /** @param {string} text */
 const found = (text) => detectPii(text).map(({ type, value }) => [type, value]);
@@ -64,6 +66,9 @@ describe('values that used to leak', () => {
     ['DL KA01 2019 1234567', 'DRIVING_LICENCE', 'KA01 2019 1234567'],
     ['DOB: 12/05/1990', 'DATE_OF_BIRTH', '12/05/1990'],
     ['born on 5 May 1990', 'DATE_OF_BIRTH', '5 May 1990'],
+    ['ABHA 91-1234-5678-9012', 'ABHA_NUMBER', '91-1234-5678-9012'],
+    ['health id 91123456789012', 'ABHA_NUMBER', '91123456789012'],
+    ['riya.k@abdm', 'ABHA_ADDRESS', 'riya.k@abdm'],
     ['SSN 123-45-6789', 'SSN', '123-45-6789'],
     ['from 203.0.113.9', 'IP_ADDRESS', '203.0.113.9'],
     ['key sk-test-abc12345', 'SECRET', 'sk-test-abc12345'],
@@ -106,6 +111,28 @@ it('scans a full 1 MB request of digit groups without freezing', () => {
   const started = performance.now();
   detectPii('1 '.repeat(500_000));
   expect(performance.now() - started).toBeLessThan(5000);
+});
+
+it('sends no ABHA value to the model server and restores both in the reply', async () => {
+  /** @type {string[]} */
+  const received = [];
+  const upstreamUrl = await listen(async (req, res) => {
+    received.push(JSON.stringify(await readJson(req)));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({ choices: [{ message: { content: '[ABHA_NUMBER_1] and [ABHA ADDRESS 1]' } }] })
+    );
+  });
+  try {
+    const res = await chat(await listen(createApp({ upstreamUrl })), {
+      messages: [{ role: 'user', content: 'ABHA 91-1234-5678-9012, riya.k@abdm, 91123456789012 ABHA' }],
+    });
+    expect(received[0]).toContain('ABHA [ABHA_NUMBER_1], [ABHA_ADDRESS_1]');
+    expect(received[0]).not.toMatch(/1234-5678|riya/);
+    expect((await res.json()).choices[0].message.content).toBe('91-1234-5678-9012 and riya.k@abdm');
+  } finally {
+    await closeServers();
+  }
 });
 
 describe('masking and restoring', () => {

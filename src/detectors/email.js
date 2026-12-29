@@ -1,7 +1,8 @@
 /**
  * @typedef {'EMAIL' | 'PHONE' | 'AADHAAR' | 'PAN' | 'CREDIT_CARD' | 'UPI_ID' | 'GSTIN' | 'IFSC'
  *   | 'BANK_ACCOUNT' | 'PASSPORT' | 'VOTER_ID' | 'DRIVING_LICENCE' | 'DATE_OF_BIRTH' | 'SSN'
- *   | 'IP_ADDRESS' | 'SECRET' | 'PERSON_NAME' | 'ADDRESS'} PiiType
+ *   | 'IP_ADDRESS' | 'SECRET' | 'PERSON_NAME' | 'ADDRESS'
+ *   | 'ABHA_NUMBER' | 'ABHA_ADDRESS'} PiiType
  */
 
 /**

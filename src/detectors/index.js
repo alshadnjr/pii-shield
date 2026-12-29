@@ -1,4 +1,5 @@
 import { detectAadhaars } from './aadhaar.js';
+import { detectAbhaAddresses, detectAbhaNumbers } from './abha.js';
 import { detectCreditCards } from './creditCard.js';
 import { detectEmails } from './email.js';
 import { detectKnownValues } from './known.js';
@@ -21,22 +22,25 @@ import { detectUpiIds } from './upi.js';
 const TYPE_PRIORITY = {
   EMAIL: 0,
   SECRET: 1,
-  CREDIT_CARD: 2,
-  UPI_ID: 3,
-  GSTIN: 4,
-  PASSPORT: 5,
-  VOTER_ID: 6,
-  DRIVING_LICENCE: 7,
-  DATE_OF_BIRTH: 8,
-  SSN: 9,
-  IFSC: 10,
-  AADHAAR: 11,
-  PAN: 12,
-  BANK_ACCOUNT: 13,
-  IP_ADDRESS: 14,
-  PHONE: 15,
-  ADDRESS: 16,
-  PERSON_NAME: 17,
+  // Before UPI_ID (same name@handle form) and CREDIT_CARD (14 digits can pass its checksum)
+  ABHA_ADDRESS: 2,
+  ABHA_NUMBER: 3,
+  CREDIT_CARD: 4,
+  UPI_ID: 5,
+  GSTIN: 6,
+  PASSPORT: 7,
+  VOTER_ID: 8,
+  DRIVING_LICENCE: 9,
+  DATE_OF_BIRTH: 10,
+  SSN: 11,
+  IFSC: 12,
+  AADHAAR: 13,
+  PAN: 14,
+  BANK_ACCOUNT: 15,
+  IP_ADDRESS: 16,
+  PHONE: 17,
+  ADDRESS: 18,
+  PERSON_NAME: 19,
 };
 
 export const PII_TYPES = /** @type {PiiType[]} */ (Object.keys(TYPE_PRIORITY));
@@ -95,6 +99,8 @@ export function detectPii(text, { disabledTypes = [], knownValues = [] } = {}) {
   const normalized = normalizeText(text);
   const candidates = [
     ...detectEmails(normalized.text),
+    ...detectAbhaAddresses(normalized.text),
+    ...detectAbhaNumbers(normalized.text),
     ...detectUpiIds(normalized.text),
     ...detectCreditCards(normalized.text),
     ...detectAadhaars(normalized.text),
@@ -111,6 +117,8 @@ export function detectPii(text, { disabledTypes = [], knownValues = [] } = {}) {
 
 export {
   detectAadhaars,
+  detectAbhaAddresses,
+  detectAbhaNumbers,
   detectCreditCards,
   detectEmails,
   detectLabelled,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   detectAadhaars,
+  detectAbhaAddresses,
+  detectAbhaNumbers,
   detectCreditCards,
   detectEmails,
   detectPans,
@@ -108,6 +110,56 @@ describe('Aadhaar detector (Verhoeff checksum)', () => {
     const startsWithOne = makeVerhoeffAadhaar('12345678901');
     const text = `Bad: ${badCheck}, prefixOne: ${startsWithOne}, zeros: 0000 0000 0000`;
     expect(detectAadhaars(text)).toEqual([]);
+  });
+});
+
+describe('ABHA detectors (Indian health account)', () => {
+  /** @param {string} text */
+  const types = (text) => detectPii(text).map(({ type, value }) => [type, value]);
+
+  it.each([
+    ['ABHA 91123456789012', '91123456789012'],
+    ['ABHA number: 91 1234 5678 9012', '91 1234 5678 9012'],
+    ['abha_no=91-1234-5678-9012', '91-1234-5678-9012'],
+    ['Health ID (ABHA): 91123456789012', '91123456789012'],
+    ['health account number is 9112 3456 7890 12', '9112 3456 7890 12'],
+    ['Patient 91-1234-5678-9012 came in', '91-1234-5678-9012'],
+    ['ABHA 91\u00a01234\u00a05678\u00a09012', '91\u00a01234\u00a05678\u00a09012'],
+    ['ABHA 9112\u200b3456789012', '9112\u200b3456789012'],
+    ['ABHA \u096f\u0967-\u0967\u0968\u0969\u096a-\u096b\u096c\u096d\u096e-\u096f\u0966\u0967\u0968', '\u096f\u0967-\u0967\u0968\u0969\u096a-\u096b\u096c\u096d\u096e-\u096f\u0966\u0967\u0968'],
+  ])('finds the number in %j', (text, value) => {
+    expect(types(text)).toEqual([['ABHA_NUMBER', value]]);
+  });
+
+  it('wins over the card checksum, which some 14-digit numbers pass', () => {
+    expect(detectCreditCards('ABHA 91123456789015')).toHaveLength(1);
+    expect(types('ABHA 91123456789015')).toEqual([['ABHA_NUMBER', '91123456789015']]);
+  });
+
+  it.each([
+    'ref 91123456789012',
+    'at 20261230104207',
+    'order no 91-1234-5678-9012',
+    'tracking: 91 1234 5678 9012',
+    'ABHA order 91123456789012',
+    'code 91-1234-5678-9012-3456',
+  ])('leaves %j to the other detectors', (text) => {
+    expect(detectAbhaNumbers(text)).toEqual([]);
+  });
+
+  it('finds addresses, also ones that look like a UPI id', () => {
+    for (const value of ['riya.k@abdm', '12345678901234@sbx', 'riya_k@ndhm', '9876543210@abdm', 'Riya.K@ABDM']) {
+      expect(types(`Send to ${value}.`)).toEqual([['ABHA_ADDRESS', value]]);
+      expect(types(`UPI or ABHA: ${value}`)).toEqual([['ABHA_ADDRESS', value]]);
+    }
+  });
+
+  it('leaves real email and UPI addresses alone', () => {
+    expect(detectAbhaAddresses('help@abdm.gov.in riya@okaxis @abdm riya@abdmx')).toEqual([]);
+    expect(types('help@abdm.gov.in riya@okaxis')).toEqual([
+      ['EMAIL', 'help@abdm.gov.in'],
+      ['UPI_ID', 'riya@okaxis'],
+    ]);
   });
 });
 

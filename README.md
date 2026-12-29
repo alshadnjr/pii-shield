@@ -14,7 +14,7 @@ It swaps emails, phone numbers, cards and IDs for placeholders, then puts the re
 [![License: MIT](https://img.shields.io/badge/License-MIT-4d3a4d.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-20.19%2B%20%7C%2022.13%2B%20%7C%2024%2B-be5ca9.svg)](package.json)
 
-[**Live Demo**](https://alshadnjr.github.io/pii-shield/) · [Quick start](#quick-start) · [What it finds](#what-it-finds) · [Limitations](#limitations) · [API](docs/API.md)
+[**Live Demo**](https://alshadnjr.github.io/pii-shield/) · [Video](https://alshadnjr.github.io/pii-shield/clinic-demo.mp4) · [Quick start](#quick-start) · [What it finds](#what-it-finds) · [Limitations](#limitations) · [API](docs/API.md)
 
 <br>
 

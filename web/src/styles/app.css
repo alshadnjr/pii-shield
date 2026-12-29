@@ -371,8 +371,7 @@ p {
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -965,6 +964,20 @@ p {
       radial-gradient(70% 22% at 0% 84%, var(--sun-plum) 0%, transparent 100%),
       radial-gradient(130% 34% at 60% 70%, var(--sun-pink) 0%, transparent 100%),
       var(--sun-base);
+  }
+}
+
+/* Phones have no keyboard shortcut to explain. */
+@media (hover: none) and (pointer: coarse) {
+  .composer-header .composer-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .hero-copy {
+    margin-top: 16px;
+    font-size: 18px;
   }
 }
 

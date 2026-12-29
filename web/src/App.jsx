@@ -54,7 +54,7 @@ export function App() {
         setSettings(loaded);
         setDisabledTypes(loaded.disabledTypes);
       },
-      () => setErrorMessage('Could not load the settings of the local server.')
+      () => setErrorMessage('Could not load the settings. Is PII Shield running?')
     );
   }, []);
 
@@ -73,7 +73,7 @@ export function App() {
    */
   async function runInspection(textToInspect) {
     if (!textToInspect.trim()) {
-      setErrorMessage('Enter sample text or click Load sample data before inspecting.');
+      setErrorMessage('Write a message first, or choose Try an example.');
       setStatus('error');
       return;
     }
@@ -182,15 +182,15 @@ export function App() {
           <div>
             <h1 className="hero-title">Share the prompt, not the private data.</h1>
             <p className="hero-copy">
-              PII Shield runs on your computer. It swaps emails, phone numbers, cards and IDs for
-              placeholders before a prompt reaches an AI model.
+              PII Shield runs on your computer. It hides emails, phone numbers, cards and IDs before
+              your message reaches an AI, and puts them back in the answer.
             </p>
           </div>
 
           <form className="composer-card" onSubmit={handleSubmit} noValidate>
             <div className="composer-header">
               <label htmlFor="prompt-input" className="composer-label">
-                Prompt text (use fake data only)
+                Your message (use made-up data only)
               </label>
               <span className="composer-hint">Ctrl or Cmd + Enter</span>
             </div>
@@ -201,7 +201,7 @@ export function App() {
               value={prompt}
               onChange={(event) => handleEdit(event.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Paste a made-up message with an email, a phone number or a card number."
+              placeholder="For example: Call me on 98765 43210 or write to alice@example.com"
               rows={6}
             />
 
@@ -209,7 +209,7 @@ export function App() {
               <div className="button-row">
                 <button type="submit" className="btn btn-primary" disabled={status === 'loading'}>
                   <ShieldCheck size={18} aria-hidden="true" />
-                  <span>{status === 'loading' ? 'Inspecting...' : 'Inspect & Mask'}</span>
+                  <span>{status === 'loading' ? 'Hiding...' : 'Hide my private data'}</span>
                 </button>
                 <button
                   type="button"
@@ -218,7 +218,7 @@ export function App() {
                   disabled={status === 'loading'}
                 >
                   <FileText size={18} aria-hidden="true" />
-                  <span>Load sample data</span>
+                  <span>Try an example</span>
                 </button>
                 <button
                   type="button"

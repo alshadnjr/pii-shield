@@ -47,8 +47,8 @@ An optional `disabledTypes` list, such as `["PHONE"]`, switches types off for th
     ]
   },
   "simulatedReply": {
-    "masked": "Processed request locally with placeholders: [EMAIL_1], [PAN_1].",
-    "restored": "Processed request locally with placeholders: alice.fake@example.com, ABCDE1234F."
+    "masked": "Thank you. I noted these details: [EMAIL_1], [PAN_1].",
+    "restored": "Thank you. I noted these details: alice.fake@example.com, ABCDE1234F."
   },
   "countsByType": {
     "EMAIL": 1,

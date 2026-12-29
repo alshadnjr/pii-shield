@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The playground uses everyday words, such as "Your message" and "What the AI sees".
+
 ## 0.3.0 (2026-12-29)
 
 ### Added

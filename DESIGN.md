@@ -2,7 +2,7 @@
 
 ## 1. Purpose & Scope
 
-Build a local-first web playground in `web/` for PII Shield so developers can paste sample or messy text, click **Load sample data** (synthetic fake identifiers only), inspect what PII Shield masks via `POST /api/preview`, see what an upstream model would receive, and verify the restored reply offline with zero API keys and zero external network calls.
+Build a local-first web playground in `web/` for PII Shield so developers can paste sample or messy text, click **Try an example** (synthetic fake identifiers only), inspect what PII Shield masks via `POST /api/preview`, see what an upstream model would receive, and verify the restored reply offline with zero API keys and zero external network calls.
 
 ## 2. Reference Study (Hierarchy & Spacing)
 
@@ -27,7 +27,7 @@ Studied three developer tools strictly for layout hierarchy, information density
 ## 4. Layout & States
 
 - **Hero:** one promise on the left, the real playground on the right. The text box is the main call to action.
-- **Results:** a warning that data may be missed, count chips that filter the placeholders, then Original, What the model receives, and Simulated reply. The page scrolls to the results when they start below the first screen.
+- **Results:** a warning that data may be missed, count chips that filter the placeholders, then Your message, What the AI sees, and The answer. Labels use everyday words, never codes. The page scrolls to the results when they start below the first screen.
 - **Story:** one sentence goes to the model and back. Then what is found, how, and what can be missed.
 - **Setup guide:** one question per step, a progress bar, and one main button. The answers become the `.env` file and the code to change.
 - **States:** empty, changed text, loading, ready, and error, announced with `aria-live="polite"`.
@@ -41,7 +41,7 @@ Studied three developer tools strictly for layout hierarchy, information density
 - **Doherty Threshold:** Local masking completes well under `400ms`; slow/throttled network triggers immediate skeleton state (`> 0ms` loading indicator).
 - **Postel's Law:** Composer trims empty checks safely, accepts multi-line messy text, and returns structured JSON preview without crashing.
 - **Jakob's Law:** Familiar top navigation bar, standard `<label>` bindings, `Ctrl/Cmd + Enter` submit, and `Esc` modal close.
-- **Frequency of Use:** **Inspect & Mask** and **Load sample data** sit immediately at hand; **Clear** and **Draft Terms & Privacy** sit quietly as secondary actions.
+- **Frequency of Use:** **Hide my private data** and **Try an example** sit immediately at hand; **Clear** and **Draft Terms & Privacy** sit quietly as secondary actions.
 
 ## 6. Motion Choices
 

@@ -1,4 +1,5 @@
 import { IS_DEMO } from '../api.js';
+import { typeLabel } from '../data/typeLabels.js';
 
 const NAME_TYPES = ['PERSON_NAME', 'ADDRESS'];
 
@@ -12,7 +13,7 @@ export function TypeSwitches({ settings, disabledTypes, onChange }) {
   return (
     <details className="type-switches">
       <summary className="payload-summary">
-        Data types to hide ({types.filter((type) => !disabledTypes.includes(type)).length} of{' '}
+        What to hide ({types.filter((type) => !disabledTypes.includes(type)).length} of{' '}
         {types.length} on)
       </summary>
       <fieldset className="type-list">
@@ -39,7 +40,7 @@ export function TypeSwitches({ settings, disabledTypes, onChange }) {
                 )
               }
             />
-            <span>{type}</span>
+            <span>{typeLabel(type)}</span>
           </label>
         ))}
       </fieldset>

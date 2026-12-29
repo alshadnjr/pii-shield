@@ -17,8 +17,8 @@ export function buildPreview(prompt, options = {}) {
   );
   const masked =
     placeholders.length > 0
-      ? `Processed request locally with placeholders: ${placeholders.join(', ')}.`
-      : 'Nothing was masked. PII Shield can miss private data, so check the text yourself.';
+      ? `Thank you. I noted these details: ${placeholders.join(', ')}.`
+      : 'Nothing was hidden. PII Shield can miss private data, so check the text yourself.';
 
   return {
     original: prompt,

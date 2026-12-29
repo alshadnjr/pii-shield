@@ -124,11 +124,11 @@ for (const vp of [
       await page.locator(`[data-theme="${theme}"]`).waitFor();
 
       // Empty state visible initially
-      await expect(page.getByRole('heading', { name: 'No prompt inspected yet' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Your result appears here' })).toBeVisible();
 
       // Load fake sample data and wait for populated state
-      await page.getByRole('button', { name: 'Load sample data' }).click();
-      await expect(page.getByRole('heading', { name: 'Simulated reply' })).toBeVisible();
+      await page.getByRole('button', { name: 'Try an example' }).click();
+      await expect(page.getByRole('heading', { name: 'The answer' })).toBeVisible();
       await expect(page.getByText('alice.fake@example.com').first()).toBeVisible();
       await expect(page.locator('.reply-subpanel').nth(0)).toContainText('[EMAIL_1]');
       await expect(page.locator('.reply-subpanel').nth(1)).toContainText('alice.fake@example.com');
@@ -211,7 +211,7 @@ test('keyboard-only flow, Ctrl/Cmd+Enter submit, Escape closes modal returning f
   });
   expect(reducedDuration).toBeLessThanOrEqual(0.001);
 
-  // Keyboard Tab order: Privacy notice -> Theme toggle -> Prompt input -> Inspect & Mask
+  // Keyboard Tab order: Privacy notice -> Theme toggle -> Prompt input -> Hide my private data
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Privacy notice' })).toBeFocused();
 
@@ -232,12 +232,12 @@ test('keyboard-only flow, Ctrl/Cmd+Enter submit, Escape closes modal returning f
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: /Switch to dark theme/i })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByLabel('Prompt text (use fake data only)')).toBeFocused();
+  await expect(page.getByLabel('Your message (use made-up data only)')).toBeFocused();
 
   // Empty submit triggers clear accessible validation error
   const submitShortcut = process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter';
   await page.keyboard.press(submitShortcut);
-  await expect(page.getByRole('alert')).toContainText('Enter sample text');
+  await expect(page.getByRole('alert')).toContainText('Write a message first');
 
   // Type fake prompt and verify loading skeleton state before populated response
   /** @type {((value?: unknown) => void) | undefined} */
@@ -250,14 +250,14 @@ test('keyboard-only flow, Ctrl/Cmd+Enter submit, Escape closes modal returning f
     await route.continue();
   });
 
-  await page.getByLabel('Prompt text (use fake data only)').fill(SAMPLE_FAKE_PROMPT);
+  await page.getByLabel('Your message (use made-up data only)').fill(SAMPLE_FAKE_PROMPT);
   await page.keyboard.press(submitShortcut);
 
   await expect(page.locator('[aria-busy="true"][aria-label="Masking in progress"]')).toBeVisible();
   const unlock = /** @type {((value?: unknown) => void) | undefined} */ (releaseDelay);
   unlock?.();
-  await expect(page.getByRole('heading', { name: 'Simulated reply' })).toBeVisible();
-  await expect(page.getByText('View allowlisted JSON body')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The answer' })).toBeVisible();
+  await expect(page.getByText('Show the technical details')).toBeVisible();
 
   await page.unroute('**/api/preview');
 
@@ -274,9 +274,9 @@ test('keyboard-only flow, Ctrl/Cmd+Enter submit, Escape closes modal returning f
       body: JSON.stringify({ error: { message: 'Simulated backend outage.' } }),
     })
   );
-  await page.getByRole('button', { name: 'Inspect & Mask' }).click();
+  await page.getByRole('button', { name: 'Hide my private data' }).click();
   await expect(page.getByRole('alert')).toContainText('Simulated backend outage.');
-  await expect(page.getByLabel('Prompt text (use fake data only)')).toHaveValue(SAMPLE_FAKE_PROMPT);
+  await expect(page.getByLabel('Your message (use made-up data only)')).toHaveValue(SAMPLE_FAKE_PROMPT);
 
   expect(guards.externalRequests).toEqual([]);
   expect(guards.pageErrors).toEqual([]);
@@ -289,22 +289,22 @@ test('warns that data may be missed, clears old results on edit, and marks only 
 }) => {
   const guards = attachTelemetryGuards(page);
   await page.goto(baseUrl, { waitUntil: 'networkidle' });
-  const input = page.getByLabel('Prompt text (use fake data only)');
-  const inspect = page.getByRole('button', { name: 'Inspect & Mask' });
+  const input = page.getByLabel('Your message (use made-up data only)');
+  const inspect = page.getByRole('button', { name: 'Hide my private data' });
 
   await input.fill('My friend typed [EMAIL_1] here');
   await inspect.click();
-  await expect(page.getByText('Nothing was masked.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nothing was hidden.', { exact: true })).toBeVisible();
   await expect(page.getByText(/Some private data may be missed/)).toBeVisible();
   await expect(page.locator('mark')).toHaveCount(0);
 
   await input.fill('Card 4111 1111 1111 1111 12/27, pay alice@okaxis');
-  await expect(page.getByRole('heading', { name: 'Text or settings changed' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Simulated reply' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Your message changed' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The answer' })).toHaveCount(0);
 
   await inspect.click();
   await expect(page.getByText(/Some private data may be missed/)).toBeVisible();
-  await expect(page.locator('.count-cell', { hasText: 'UPI_ID' })).toContainText('1');
+  await expect(page.locator('.count-cell', { hasText: 'UPI' })).toContainText('1');
   await expect(page.locator('mark').first()).toHaveText('[CREDIT_CARD_1]');
 
   expect(guards.externalRequests).toEqual([]);
@@ -316,17 +316,17 @@ test('data type switches change the preview and stay usable by keyboard', async 
   const guards = attachTelemetryGuards(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(baseUrl, { waitUntil: 'networkidle' });
-  await page.getByLabel('Prompt text (use fake data only)').fill('9876543210 a@example.com');
-  await page.getByRole('button', { name: 'Inspect & Mask' }).click();
+  await page.getByLabel('Your message (use made-up data only)').fill('9876543210 a@example.com');
+  await page.getByRole('button', { name: 'Hide my private data' }).click();
   await expect(page.locator('mark').first()).toHaveText('[PHONE_1]');
 
-  await page.getByText(/Data types to hide \(16 of 16 on\)/).click();
-  await page.getByRole('checkbox', { name: 'PHONE' }).focus();
+  await page.getByText(/What to hide \(16 of 16 on\)/).click();
+  await page.getByRole('checkbox', { name: 'Phone' }).focus();
   await page.keyboard.press('Space');
-  await expect(page.getByRole('heading', { name: 'Text or settings changed' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your message changed' })).toBeVisible();
   await expect(page.getByText('DISABLED_TYPES=PHONE')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Inspect & Mask' }).click();
+  await page.getByRole('button', { name: 'Hide my private data' }).click();
   await expect(page.locator('mark').first()).toHaveText('[EMAIL_1]');
   await expect(page.locator('mark', { hasText: 'PHONE' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -337,8 +337,8 @@ test('data type switches change the preview and stay usable by keyboard', async 
 test('a count chip dims the other placeholders, and the setup guide builds the settings', async ({ page }) => {
   const guards = attachTelemetryGuards(page);
   await page.goto(baseUrl, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Load sample data' }).click();
-  await page.getByRole('button', { name: /^PHONE/ }).click();
+  await page.getByRole('button', { name: 'Try an example' }).click();
+  await page.getByRole('button', { name: /^Phone/ }).click();
   await expect(page.locator('mark:not(.token-dim)').first()).toHaveText('[PHONE_1]');
   await expect(page.locator('mark.token-dim').first()).toHaveText('[EMAIL_1]');
   await page.getByRole('button', { name: /^All/ }).click();
@@ -380,7 +380,7 @@ test('public demo masks inside the browser and sends nothing', async ({ page }) 
   try {
     await page.goto(`http://127.0.0.1:${port}/pii-shield/`, { waitUntil: 'networkidle' });
     await expect(page.getByText('Live Demo')).toBeVisible();
-    await page.getByRole('button', { name: 'Load sample data' }).click();
+    await page.getByRole('button', { name: 'Try an example' }).click();
     await expect(page.locator('mark').first()).toHaveText('[EMAIL_1]');
     await expect(page.locator('.reply-subpanel').nth(1)).toContainText('alice.fake@example.com');
     expect(requests.filter((line) => !line.startsWith('GET /pii-shield/'))).toEqual([]);

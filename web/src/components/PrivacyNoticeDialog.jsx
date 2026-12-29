@@ -89,7 +89,7 @@ export function PrivacyNoticeDialog({ isOpen, onClose }) {
             </p>
           ) : (
           <p>
-            When you click Inspect &amp; Mask, this page sends a same-origin request to{' '}
+            When you click Hide my private data, this page sends a same-origin request to{' '}
             <code>POST /api/preview</code> on localhost (<code>127.0.0.1</code>). The server
             reuses the masking engine in memory for that single request, never forwards prompts to
             any upstream AI provider, and discards the mapping immediately after returning JSON. If you set <code>NAME_MODEL</code>, a model on this computer also reads the text to find names and addresses.

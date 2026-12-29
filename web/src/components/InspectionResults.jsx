@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { WarningCircle } from '@phosphor-icons/react';
+import { typeLabel } from '../data/typeLabels.js';
 import { MaskedText } from './MaskedText.jsx';
 
 /**
@@ -29,7 +30,7 @@ export function InspectionResults({ status, data, findsNames }) {
         <div className="counts-strip">
           {['All', ...TYPE_ORDER].map((label) => (
             <div key={label} className="count-cell">
-              <span className="count-label">{label}</span>
+              <span className="count-label">{typeLabel(label)}</span>
               <span className="skeleton-line skeleton-count" />
             </div>
           ))}
@@ -37,7 +38,7 @@ export function InspectionResults({ status, data, findsNames }) {
         <div className="diff-grid">
           <div className="inspector-pane">
             <div className="pane-header">
-              <span className="pane-title">Original</span>
+              <span className="pane-title">Your message</span>
             </div>
             <div className="pane-body">
               <div className="skeleton-line skeleton-medium" />
@@ -46,7 +47,7 @@ export function InspectionResults({ status, data, findsNames }) {
           </div>
           <div className="inspector-pane">
             <div className="pane-header">
-              <span className="pane-title">What the model receives</span>
+              <span className="pane-title">What the AI sees</span>
             </div>
             <div className="pane-body">
               <div className="skeleton-line skeleton-medium" />
@@ -62,12 +63,12 @@ export function InspectionResults({ status, data, findsNames }) {
     return (
       <section className="empty-state" aria-label="Inspection preview placeholder">
         <h2 className="empty-title">
-          {status === 'stale' ? 'Text or settings changed' : 'No prompt inspected yet'}
+          {status === 'stale' ? 'Your message changed' : 'Your result appears here'}
         </h2>
         <p className="empty-copy">
           {status === 'stale'
-            ? 'Select Inspect & Mask to check again.'
-            : 'Write something above, or select Load sample data. You will see what a model would receive. No model is called.'}
+            ? 'Choose Hide my private data to check again.'
+            : 'Write a message, or choose Try an example. You will see your message and what an AI would see, side by side. Nothing is sent to an AI here.'}
         </p>
       </section>
     );
@@ -86,12 +87,12 @@ export function InspectionResults({ status, data, findsNames }) {
       <p className="coverage-note">
         <WarningCircle size={18} aria-hidden="true" />
         <span>
-          {data.totalMasked === 0 ? <strong>Nothing was masked. </strong> : null}
+          {data.totalMasked === 0 ? <strong>Nothing was hidden. </strong> : null}
           Some private data may be missed. {' '}
           {findsNames
             ? 'The local model can overlook names and addresses.'
-            : 'Names and addresses are not masked.'}{' '}
-          Read the text under &quot;What the model receives&quot; before you trust it.
+            : 'Names and addresses stay visible.'}{' '}
+          Read &quot;What the AI sees&quot; before you trust it.
         </span>
       </p>
 
@@ -114,7 +115,7 @@ export function InspectionResults({ status, data, findsNames }) {
             disabled={!data.countsByType[type]}
             onClick={() => setChosenType(type)}
           >
-            <span className="count-label">{type}</span>
+            <span className="count-label">{typeLabel(type)}</span>
             <span className="count-value">{data.countsByType[type] ?? 0}</span>
           </button>
         ))}
@@ -123,7 +124,7 @@ export function InspectionResults({ status, data, findsNames }) {
       <div className="diff-grid">
         <article className="inspector-pane">
           <header className="pane-header">
-            <h2 className="pane-title">Original</h2>
+            <h2 className="pane-title">Your message</h2>
             <span className="pane-meta">stays on your computer</span>
           </header>
           <div className="pane-body">
@@ -133,13 +134,13 @@ export function InspectionResults({ status, data, findsNames }) {
 
         <article className="inspector-pane inspector-pane-model">
           <header className="pane-header">
-            <h2 className="pane-title">What the model receives</h2>
+            <h2 className="pane-title">What the AI sees</h2>
             <span className="pane-meta">would leave your computer</span>
           </header>
           <div className="pane-body">
             <MaskedText text={data.maskedPrompt} placeholders={data.placeholders} onlyType={onlyType} />
             <details className="payload-details">
-              <summary className="payload-summary">View allowlisted JSON body</summary>
+              <summary className="payload-summary">Show the technical details</summary>
               <pre className="payload-json">{JSON.stringify(data.upstreamPayload, null, 2)}</pre>
             </details>
           </div>
@@ -148,19 +149,19 @@ export function InspectionResults({ status, data, findsNames }) {
 
       <article className="inspector-pane">
         <header className="pane-header">
-          <h2 className="pane-title">Simulated reply</h2>
-          <span className="pane-meta">made here, no model was called</span>
+          <h2 className="pane-title">The answer</h2>
+          <span className="pane-meta">an example, no AI was asked</span>
         </header>
         <div className="pane-body">
           <div className="reply-split">
             <div className="reply-subpanel">
-              <h3 className="reply-subtitle">Reply from the model</h3>
-              <p className="reply-caption">What a model could answer</p>
+              <h3 className="reply-subtitle">What the AI answers</h3>
+              <p className="reply-caption">It only knows the placeholders</p>
               <MaskedText text={data.simulatedReply.masked} placeholders={data.placeholders} onlyType={onlyType} />
             </div>
             <div className="reply-subpanel reply-subpanel-restored">
-              <h3 className="reply-subtitle">Reply after restoring</h3>
-              <p className="reply-caption">What your app gets, with the real values back</p>
+              <h3 className="reply-subtitle">What you get back</h3>
+              <p className="reply-caption">Your real details are put back</p>
               <p className="mono-block">{data.simulatedReply.restored}</p>
             </div>
           </div>

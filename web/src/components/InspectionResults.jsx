@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { WarningCircle } from '@phosphor-icons/react';
 import { MaskedText } from './MaskedText.jsx';
 
@@ -20,11 +21,13 @@ const TYPE_ORDER = ['EMAIL', 'PHONE', 'AADHAAR', 'PAN', 'CREDIT_CARD'];
  * @param {{ status: 'empty' | 'stale' | 'loading' | 'ready' | 'error', data: PreviewResponseData | null, findsNames: boolean }} props
  */
 export function InspectionResults({ status, data, findsNames }) {
+  const [chosenType, setChosenType] = useState('');
+
   if (status === 'loading') {
     return (
       <section className="results-region" aria-busy="true" aria-label="Masking in progress">
         <div className="counts-strip">
-          {['Total', ...TYPE_ORDER].map((label) => (
+          {['All', ...TYPE_ORDER].map((label) => (
             <div key={label} className="count-cell">
               <span className="count-label">{label}</span>
               <span className="skeleton-line skeleton-count" />
@@ -64,7 +67,7 @@ export function InspectionResults({ status, data, findsNames }) {
         <p className="empty-copy">
           {status === 'stale'
             ? 'Select Inspect & Mask to check again.'
-            : 'Enter sample text above or select Load sample data to preview detected tokens, the sanitized payload, and local round-trip restoration without calling any external model.'}
+            : 'Write something above, or select Load sample data. You will see what a model would receive. No model is called.'}
         </p>
       </section>
     );
@@ -75,8 +78,11 @@ export function InspectionResults({ status, data, findsNames }) {
     ...Object.keys(data.countsByType).filter((type) => !TYPE_ORDER.includes(type)),
   ];
 
+  // A type chosen for an earlier text may not be in this one
+  const onlyType = data.countsByType[chosenType] ? chosenType : '';
+
   return (
-    <section className="results-region" aria-label="Inspection output">
+    <section className="results-region results-ready" aria-label="Inspection output">
       <p className="coverage-note">
         <WarningCircle size={18} aria-hidden="true" />
         <span>
@@ -90,15 +96,27 @@ export function InspectionResults({ status, data, findsNames }) {
       </p>
 
       <div className="counts-strip" role="region" aria-label="Masked counts by type">
-        <div className="count-cell count-cell-total">
-          <span className="count-label">TOTAL</span>
+        <button
+          type="button"
+          className="count-cell"
+          aria-pressed={onlyType === ''}
+          onClick={() => setChosenType('')}
+        >
+          <span className="count-label">All</span>
           <span className="count-value">{data.totalMasked}</span>
-        </div>
+        </button>
         {types.map((type) => (
-          <div key={type} className="count-cell">
+          <button
+            key={type}
+            type="button"
+            className="count-cell"
+            aria-pressed={onlyType === type}
+            disabled={!data.countsByType[type]}
+            onClick={() => setChosenType(type)}
+          >
             <span className="count-label">{type}</span>
             <span className="count-value">{data.countsByType[type] ?? 0}</span>
-          </div>
+          </button>
         ))}
       </div>
 
@@ -106,20 +124,20 @@ export function InspectionResults({ status, data, findsNames }) {
         <article className="inspector-pane">
           <header className="pane-header">
             <h2 className="pane-title">Original</h2>
-            <span className="pane-meta">caller input</span>
+            <span className="pane-meta">stays on your computer</span>
           </header>
           <div className="pane-body">
             <p className="mono-block">{data.original}</p>
           </div>
         </article>
 
-        <article className="inspector-pane">
+        <article className="inspector-pane inspector-pane-model">
           <header className="pane-header">
             <h2 className="pane-title">What the model receives</h2>
-            <span className="pane-meta">POST /v1/chat/completions</span>
+            <span className="pane-meta">would leave your computer</span>
           </header>
           <div className="pane-body">
-            <MaskedText text={data.maskedPrompt} placeholders={data.placeholders} />
+            <MaskedText text={data.maskedPrompt} placeholders={data.placeholders} onlyType={onlyType} />
             <details className="payload-details">
               <summary className="payload-summary">View allowlisted JSON body</summary>
               <pre className="payload-json">{JSON.stringify(data.upstreamPayload, null, 2)}</pre>
@@ -131,18 +149,18 @@ export function InspectionResults({ status, data, findsNames }) {
       <article className="inspector-pane">
         <header className="pane-header">
           <h2 className="pane-title">Simulated reply</h2>
-          <span className="pane-meta">offline round-trip</span>
+          <span className="pane-meta">made here, no model was called</span>
         </header>
         <div className="pane-body">
           <div className="reply-split">
             <div className="reply-subpanel">
-              <h3 className="reply-subtitle">Masked upstream reply</h3>
-              <p className="reply-caption">Placeholders emitted before local restoration</p>
-              <MaskedText text={data.simulatedReply.masked} placeholders={data.placeholders} />
+              <h3 className="reply-subtitle">Reply from the model</h3>
+              <p className="reply-caption">What a model could answer</p>
+              <MaskedText text={data.simulatedReply.masked} placeholders={data.placeholders} onlyType={onlyType} />
             </div>
             <div className="reply-subpanel reply-subpanel-restored">
-              <h3 className="reply-subtitle">Restored reply to caller</h3>
-              <p className="reply-caption">Swapped back using this request&apos;s in-memory map</p>
+              <h3 className="reply-subtitle">Reply after restoring</h3>
+              <p className="reply-caption">What your app gets, with the real values back</p>
               <p className="mono-block">{data.simulatedReply.restored}</p>
             </div>
           </div>

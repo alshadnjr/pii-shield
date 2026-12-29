@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A logo, and a new playground design: Vibrant Sunset colours on a grainy gradient.
+- Count chips that pick out one type of placeholder.
+- A four-step setup guide that writes the settings for your own app.
+
+### Changed
+
+- The README is shorter. The API reference, security model, and comparison moved to `docs/`.
+
 ## 0.2.0 (2026-12-28)
 
 ### Added

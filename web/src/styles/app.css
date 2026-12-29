@@ -621,6 +621,53 @@ p {
   margin: 0;
 }
 
+/* ---------- Evidence tab ---------- */
+
+.panel-tabs {
+  margin-bottom: 20px;
+}
+
+.panel-tabs .count-cell[aria-selected='true'] {
+  border-color: var(--accent);
+  background-color: var(--accent-tint);
+}
+
+.results-panel select {
+  font-family: inherit;
+}
+
+.evidence-counts .count-cell {
+  cursor: default;
+}
+
+.evidence-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.evidence-table th,
+.evidence-table td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-hairline);
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-table th:first-child {
+  text-align: left;
+}
+
+.evidence-table thead th {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.evidence-table td {
+  font-family: var(--font-mono);
+}
+
 /* ---------- Story sections ---------- */
 
 .section {

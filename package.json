@@ -13,6 +13,8 @@
   "scripts": {
     "start": "node src/server.js",
     "demo": "node scripts/demo.js",
+    "demo:clinic": "node scripts/demo-clinic.js",
+    "demo:video": "npm run build && playwright test -c playwright.demo.config.js",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "build": "node --check src/server.js && node --check src/mask.js && node --check scripts/demo.js && npm --workspace=web run build",

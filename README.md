@@ -76,6 +76,10 @@ client = OpenAI(
 - **Keeps records without values.** An optional [evidence log](#evidence-log) counts what was hidden, and never stores the data itself.
 - **Stays on your computer.** It listens on `127.0.0.1` only and logs no prompts. [See how each promise is tested](docs/SECURITY-MODEL.md).
 
+## Browser extension
+
+A Chrome extension for the ChatGPT and Gemini websites uses the same detectors. It hides values before a message is sent, and shows them again in the reply on your screen only. [Watch it on a mock chat page](docs/demo/extension-demo.mp4), then see [how to install it and what it cannot do](extension/README.md). It has not been tested on the live sites yet.
+
 ## What it finds
 
 | Type | Placeholder Format | Detection Method | Notes |
@@ -225,6 +229,7 @@ pii-shield/
 │   ├── SECURITY-MODEL.md      # Each privacy promise and the test that proves it
 │   ├── COMPARISON.md          # Other PII masking tools
 │   └── *.svg, *.png           # Logo and screenshots (made-up data)
+├── extension/                 # Chrome extension for the ChatGPT and Gemini websites
 ├── e2e/                       # Playwright E2E suites (1440x900 & 390x844, Light/Dark, a11y) and the demo video
 ├── scripts/                   # Offline demos with a pretend model (npm run demo, npm run demo:clinic)
 ├── src/

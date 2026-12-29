@@ -1,10 +1,23 @@
-# PII Shield 0.4.0: verification report
+# Browser extension and Indian names: verification report
 
-Date: 2026-12-30 (India time). Branch: `feat/dpdp-evidence`. Checked commit: `3c905e4`; only this file changed after it.
+Date: 2026-12-30 (India time). Branch: `feat/browser-extension`, from `main` at `17dcc66`. Not merged, not released, not in the Chrome Web Store.
+The report for 0.4.0 is in the git history of this file.
 
-## What was built
+## What changed
 
-ABHA number and address detection, an optional evidence log (counts and types only) with a CSV file and a printable report, an Evidence tab in the playground, a made-up clinic letter, `npm run demo:clinic`, and a demo video. The per-desk label (`X-PII-Shield-Desk`) is included.
+**Indian person names** (`src/detectors/personName.js`, `nameLists.js`)
+- Finds names after titles and labels (Mr, Mrs, Ms, Dr, Prof, Shri, Smt, Kumari, "patient", "name:", "son of", S/o, D/o, W/o, C/o), and common Indian given and family names from a small list. It needs no model and is on by default.
+- Leaves city, state, medicine, month and company names alone.
+- The optional local model works as before.
+- Playground texts that said names stay visible were corrected. No style changed.
+
+**Chrome extension** (`extension/`, Manifest V3)
+- Hides values on chatgpt.com and gemini.google.com when you press Enter, click a button next to the text box, or paste. If a value cannot be replaced, nothing is sent.
+- A card shows types and counts, with a "Show real values" switch. The popup has a pause for each site and the monthly counts.
+- It bundles `src/detectors/` and the placeholder code of `src/mask.js`. To allow that, the numbering in `mask.js` became its own function; its behaviour is the same.
+- Colours, fonts, buttons, tables, icons and logo come from `web/`.
+- Permissions: `storage` and the two sites. Reasons are in `extension/README.md`.
+- No runtime dependency was added.
 
 ## Checks
 
@@ -13,41 +26,35 @@ Run on Linux with Node.js v22.24.0 and Chromium.
 | Check | Result |
 | --- | --- |
 | `npm run lint` | Pass |
-| `npm run typecheck` | Pass |
-| `npm test` | Pass: 166 of 166 tests in 8 files (126 before this work) |
-| `npm run build`, `npm run build:demo` | Pass |
-| `npm run e2e` | Pass: 15 of 15 (9 before this work) |
-| `npm run demo`, `npm run demo:clinic` | Both print the full round trip |
-| `playwright.demo.config.js` | Pass: a 77 second video and 7 stills in `docs/demo/` |
+| `npm run typecheck` | Pass (now covers `extension/` too) |
+| `npm test` | Pass: 252 of 252 (166 before) |
+| `npm run build` | Pass (now builds the extension too) |
+| `npm run e2e` | Pass: 23 of 23 (15 before). 4 failed in the first full run because the clinic letter now has one more hidden value, the name. Their expected counts were updated and those 4 were run again |
+| Name cases | 40 texts with names, 36 without |
+| Demo video | 42 seconds: `docs/demo/extension-demo.mp4`, recorded with `npm run demo:extension` |
 
-- **No values in the log:** `test/evidence.test.js` sends a letter with 19 made-up values in five ways (answered, streamed, refused, and private data in the model name twice), with a phone number as the desk label. It then searches the file for every word and every run of 4 digits. To prove that the test can fail, the desk filter was removed for a moment: the test failed, and it passed again once the filter was back.
-- **Evidence tab:** checked at 1440x900 and 390x844, light and dark, for text contrast of at least 4.5:1, controls of at least 44x44 px, keyboard use, sideways overflow, console errors, and requests to other sites.
-- **One existing test line changed:** the playground test expected "16 of 16" data type switches. There are 18 now.
+- **Unpacked extension:** loaded into Chromium and tested against a local mock chat page that is served at the two real addresses. Nothing reached the real sites.
+- **Record holds no private data:** one unit test hands the record values and wrong fields, and one browser test reads all of `chrome.storage.local` after a message. When the filter was removed for a moment, the unit test failed, as it should.
+- **Real values stay out of the page:** with real values shown, the test reads the page as the site's own scripts would and finds only placeholders.
+- **Real editors, checked by hand, not in the repo:** typing, clicking and pasting worked with ProseMirror, Quill and a React text box.
 
-## Design
+**Three existing test lines changed**, all because names are now found: "18 of 18" switches became 19, 9 hidden values became 10, and 9 types became 10.
 
-No existing style, colour, font, or hero element changed, and `DESIGN.md` is untouched. `app.css` gained 47 lines for the tabs, the table and the month picker, and lost none. The tabs sit in the results panel, so the keyboard order at the top of the page is the same. One sentence each in the privacy notice and in "What it finds" was updated, because the old text was no longer complete.
+## Not verified
 
-## Assumptions
-
-- **ABHA grouping:** 2-4-4-4 (`91-1234-5678-9012`) is an assumption. The [ABDM integration notes](https://kiranma72.github.io/abdm-docs/2-milestone1/abha-number/default-abha-address/index.html) give 14 digits, but no grouping and no check digit. So no checksum is applied, and a 14-digit number without a label or this grouping is not found.
-- **ABHA address endings:** `@abdm` and `@sbx` are on the same page. The older `@ndhm` comes from the build specification and was not confirmed.
-- **Two digits before an Aadhaar number:** `34 2345 6789 0124` looks like an ABHA number. It is still hidden, but it is counted as an ABHA number.
-
-## Not tested
-
-- A real AI provider. Every reply came from a pretend model.
-- Names with a real local model in this round. `NAME_MODEL` was off, so **the patient's name stays visible to the AI in the demo video**.
-- Windows, macOS, Firefox, and Safari. File permissions (`0700`, `0600`) do not work the same way on Windows.
-- A real clinic workflow, and months with very many requests: a month is read into memory as a whole.
+- **The live ChatGPT and Gemini sites.** This computer cannot reach them. The mock page is much simpler. The most likely part to fail is "Show real values", because it depends on how each site marks its replies (`extension/src/sites.js`).
+- Chrome on Windows and macOS, other browsers, and screen readers.
+- Names in real clinic text. All cases are made up, so they do not give an accuracy rate.
+- The local name model was not run in this round; its existing tests pass with a pretend model.
 
 ## Known limits
 
-- The evidence log is not a legal certificate, has had no outside review, and does not make a business compliant with any law.
-- It counts what was found and cannot show what was missed. Anyone with access to the computer can edit the files.
-- A person's name typed as a desk label or model name cannot be recognised and would be stored.
-- If the log stops working during a streamed reply, the failure is counted, but the reply's header can no longer say so.
-- PII Shield protects apps that call an API. It does not protect text typed into the ChatGPT website.
-- For the video, the evidence rows came from eight made-up requests sent through the proxy just before the recording. Checks in the playground are never logged.
-- The two playground screenshots in the README are from 0.3.0 and do not show the new tabs.
-- Playwright 1.66 needs its own video tool to record. Here the system's ffmpeg was used instead, and the video was compressed again from 10.9 MB to 2.8 MB.
+- **Text can leave while you type.** If a site saves drafts or sends text before you press Send, the extension does not stop that. Pasted text is hidden at once.
+- Files, images and voice are not checked.
+- Uncommon names without a title or label are missed, and so are family names on their own ("call Sharma"), names in Indian scripts, and addresses.
+- Some ordinary words can be hidden by mistake, for example "Pooja" as a festival. Names of public figures are hidden too.
+- A full name and its first name alone get two different placeholders.
+- After a reload, old replies keep their placeholders, because the list was only in memory.
+- Counts are made when a value is hidden, even if the message is never sent.
+- The older clinic video (`privacyshield-clinic-demo`) still shows the patient's name as visible. The code now hides it.
+- This is not a legal certificate and has had no outside security review.

@@ -4,7 +4,7 @@
 
 ### Added
 
-- A Chrome extension that hides private data before a message is sent on the ChatGPT and Gemini websites. Tested on a mock chat page only.
+- A Chrome extension that hides private data before a message is sent on the ChatGPT and Gemini websites. Tested on the live sites with made-up data while signed out, not while signed in.
 - Person names are found without a model: after a title or label ("Smt", "patient", "name:", "S/o"), and from a small list of common Indian names. This makes 19 types that work by default. `DISABLED_TYPES=PERSON_NAME` turns it off.
 
 ## 0.4.0 (2026-12-30)

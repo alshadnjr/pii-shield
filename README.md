@@ -78,7 +78,7 @@ client = OpenAI(
 
 ## Browser extension
 
-A Chrome extension for the ChatGPT and Gemini websites uses the same detectors. It hides values before a message is sent, and shows them again in the reply on your screen only. [Watch it on a mock chat page](docs/demo/extension-demo.mp4), then see [how to install it and what it cannot do](extension/README.md). It has not been tested on the live sites yet.
+A Chrome extension for the ChatGPT and Gemini websites uses the same detectors. It hides values before a message is sent, and shows them again in the reply on your screen only. [Watch it on a mock chat page](docs/demo/extension-demo.mp4), then see [how to install it and what it cannot do](extension/README.md). It worked on both live sites on 30 December 2026 while signed out. It has not been tested while signed in.
 
 ## What it finds
 

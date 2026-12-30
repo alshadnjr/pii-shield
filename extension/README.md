@@ -3,7 +3,7 @@
 Hides the private data it finds in your message before ChatGPT or Gemini gets it. For Chrome 120 or newer (Manifest V3).
 
 > [!WARNING]
-> It has been tested on a mock chat page only, not on the live ChatGPT and Gemini sites. It can miss private data. Try it with made-up data first, and look at your sent message: it must show placeholders.
+> It worked on the live ChatGPT and Gemini sites on 30 December 2026 with made-up data, while signed out. It has not been tested while signed in, where the pages can differ. It can miss private data. Try it with made-up data first, and look at your sent message: it must show placeholders.
 
 ## Install
 

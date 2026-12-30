@@ -42,8 +42,8 @@ describe('extension session', () => {
   });
 
   it('tells chats apart by their address', () => {
-    expect(['/', '/c/ab-12', '/g/g-1/c/ab-12', '/app', '/app/9f', '/gem/coach/9f'].map(chatIdOf)).toEqual([
-      '', 'ab-12', 'ab-12', '', '9f', '9f',
+    expect(['/', '/c/ab-12', '/uc/ab-12', '/g/g-1/c/ab-12', '/app', '/app/9f', '/gem/coach/9f'].map(chatIdOf)).toEqual([
+      '', 'ab-12', 'ab-12', 'ab-12', '', '9f', '9f',
     ]);
   });
 });

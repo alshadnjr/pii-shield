@@ -32,8 +32,8 @@ async function storedText() {
   return JSON.stringify(stored);
 }
 
-for (const url of ['https://chatgpt.com/', 'https://gemini.google.com/app']) {
-  test(`${new URL(url).hostname}: hides before sending and shows real values on screen only`, async () => {
+for (const url of ['https://chatgpt.com/', 'https://chatgpt.com/?signed-out', 'https://gemini.google.com/app']) {
+  test(`${url.slice(8)}: hides before sending and shows real values on screen only`, async () => {
     const { page, received } = browser;
     await page.goto(url);
     const eyes = await openEyes(page);

@@ -29,6 +29,8 @@
     <script>
       const box = document.getElementById('box');
       const chat = document.getElementById('chat');
+      // ChatGPT uses other addresses and marks when nobody is signed in
+      const isSignedOut = location.search === '?signed-out';
       function add(tag, className, text) {
         const element = document.createElement(tag);
         element.className = className;
@@ -43,10 +45,10 @@
         add('div', 'user', text);
         add('div', 'wire', `The chat server received:\n${text}`);
         const reply = await (await fetch('/mock-api', { method: 'POST', body: text })).text();
-        if (location.pathname === '/') history.pushState(null, '', location.hostname === 'chatgpt.com' ? '/c/first-chat' : '/app/firstchat');
+        if (location.pathname === '/') history.pushState(null, '', location.hostname === 'chatgpt.com' ? (isSignedOut ? '/uc/first-chat' : '/c/first-chat') : '/app/firstchat');
         const isChatGpt = location.hostname === 'chatgpt.com';
         const answer = add(isChatGpt ? 'div' : 'message-content', 'reply', '');
-        if (isChatGpt) answer.dataset.messageAuthorRole = 'assistant';
+        if (isChatGpt) answer.dataset[isSignedOut ? 'messageRole' : 'messageAuthorRole'] = 'assistant';
         answer.innerHTML = reply;
         scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
       }
